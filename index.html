@@ -6497,6 +6497,50 @@ html[lang="en"] .node.district .node-title {
   box-shadow: 0 0 0 2px rgba(155, 110, 67, 0.15);
 }
 
+/* v0.18.0 参政议政建议案卡 */
+.participant-card {
+  margin: 10px 0 12px;
+  padding: 11px 12px;
+  border: 1px solid #b9c7d4;
+  border-radius: 12px;
+  background: linear-gradient(155deg, #f8fbff, #eef4f8);
+  color: #334756;
+  font-size: 10px;
+}
+.participant-card-head h3 { margin: 3px 0 6px; font-size: 16px; color: #253d4e; }
+.participant-card-head .eyebrow { color: #6b879a; font-size: 9px; letter-spacing: 0.08em; }
+.participant-counts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 3px 0 7px; font-size: 9.5px; color: #6a7e8d; }
+.participant-counts b { color: #2e4c60; font-family: var(--num); }
+.participant-response-rate { margin: 3px 0 7px; color: #526d80; font-size: 9.5px; }
+.participant-items { display: flex; flex-direction: column; gap: 5px; }
+.participant-item { padding: 6px 8px; border-left: 3px solid #8396a4; border-radius: 0 7px 7px 0; background: #f7fafc; }
+.participant-item.is-adopted { border-left-color: #428361; background: #f3faf4; }
+.participant-item.is-merged { border-left-color: #6787a5; background: #f2f7fb; }
+.participant-item.is-joint { border-left-color: #6f7fab; background: #f4f4fc; }
+.participant-item.is-refused { border-left-color: #ae6e5c; background: #fcf4ef; }
+.participant-item-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px; }
+.participant-item-head strong { color: #2f4857; font-size: 10.5px; line-height: 1.45; }
+.participant-outcome { padding: 1px 5px; border-radius: 999px; background: #e5edf2; color: #506a7b; font-size: 8.5px; font-weight: 700; white-space: nowrap; }
+.participant-item.is-adopted .participant-outcome { background: #dbeee2; color: #2e6a4c; }
+.participant-item.is-merged .participant-outcome { background: #dcebf4; color: #3c6480; }
+.participant-item.is-joint .participant-outcome { background: #e2e3f6; color: #4c5b8c; }
+.participant-item.is-refused .participant-outcome { background: #f2e0d6; color: #87513f; }
+.participant-meta { margin: 3px 0 1px; color: #718490; font-size: 9.2px; line-height: 1.55; }
+.participant-reason { margin: 2px 0 0; color: #607684; font-size: 9.2px; line-height: 1.55; }
+.participant-linked { margin-left: 3px; font-weight: 700; }
+.participant-linked.is-passed { color: #326a4c; }
+.participant-linked.is-rejected { color: #995a47; }
+
+.efficiency-dual-note {
+  margin: 5px 0 3px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: #eef4f8;
+  color: #506b7d;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
 </style>
 </head>
 <body>
@@ -6591,7 +6635,7 @@ html[lang="en"] .node.district .node-title {
           <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
         </div>
         <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
-        <p class="palette-footnote">原型 v0.17.0 · 人物、政党与地名均为虚构</p>
+        <p class="palette-footnote">原型 v0.20.0 · 人物、政党与地名均为虚构</p>
       </aside>
 
       <section class="stage" aria-label="制度画布">
@@ -6782,7 +6826,19 @@ html[lang="en"] .node.district .node-title {
   const TRUST_OVERRIDE_FAILURE_PENALTY = 0.4;
   const TRUST_BLOAT_PENALTY = 0.04;
   const TRUST_NORMAL_FLOOR = 25;
+  // v0.19：连续零通过与“没有提案”分开；长期僵局惩罚减半，并保留15分底。
+  // 走出低信任状态（已有法案通过）时回到至少30分，避免低于普通信任底后无法恢复。
+  const TRUST_DEADLOCK_PCT_2 = 20;
+  const TRUST_DEADLOCK_PCT_3 = 30;
+  const TRUST_DEADLOCK_FLOOR = 15;
+  const TRUST_RECOVERY_TARGET = 30;
   const TRUST_FLOOR_VERSION = 2;
+  // v0.20：制度结构成本的权重重标定。4个立法机构+4个议院的小型多级制度，
+  // 在4.4席/百万（远低于全球平均约10.7）时不应仅因层级数就被贴“制度臃肿”。
+  const EFFICIENCY_EXTRA_AUTHORITY_PENALTY = 4;
+  const EFFICIENCY_EXTRA_CHAMBER_PENALTY = 3;
+  const EFFICIENCY_SEAT_THRESHOLD_PER_MILLION = 30;
+  const EFFICIENCY_BLOAT_FLAG_PCT = 40;
   const SHOCK_CHANCE = 0.62;
   // v0.10 国家预算与党派联盟。预算是“财政单位”，每万人口 0.5 单位财政收入；
   // 1 个 i_spend 刻度对应 8% 的财政收入，初始基线是收支平衡预算。
@@ -7238,6 +7294,8 @@ html[lang="en"] .node.district .node-title {
     else rt.deadlockStreak = Math.max(0, Math.floor(Number(rt.deadlockStreak)));
     if (!rt.coalitionStrain || typeof rt.coalitionStrain !== 'object') rt.coalitionStrain = {};
     if (!rt.coalitionBlocks || typeof rt.coalitionBlocks !== 'object') rt.coalitionBlocks = {};
+    if (!Array.isArray(rt.participantAgenda)) rt.participantAgenda = [];
+    if (!Number.isFinite(Number(rt.participantAgendaSeq))) rt.participantAgendaSeq = 0;
     // v0.13 行政层运行状态。没有 enabled 行政配置时保持 null，旧存档行为完全不变。
     if (rt.government === undefined) rt.government = null;
     if (rt.headOfState === undefined) rt.headOfState = null;
@@ -8144,6 +8202,204 @@ html[lang="en"] .node.district .node-title {
     return governing;
   }
 
+  /**
+   * v0.18：参政议政建议案。参政党不再提普通党团法案；每院每届集中出一条优先建议。
+   * 先取每个参政党自己的最佳方向，再按参政党内的赞成席位数选出共同优先项。
+   */
+  function participantAdvisoryProposal(st, issueIds, seated, seats, scope, ranks, authorityId) {
+    const participantIds = (seated || []).filter((id) => {
+      const p = getParty(st, id);
+      return p && p.banned !== true && p.participantOnly === true;
+    });
+    if (!participantIds.length) return null;
+    const candidates = new Map();
+    for (const partyId of participantIds) {
+      const party = getParty(st, partyId);
+      let best = null;
+      for (const issueId of issueIds || []) {
+        const issue = getIssue(st, issueId);
+        const avg = meanPolicyOn(st, scope, issueId);
+        const ideal = Number(party.pos?.[issueId]) || 0;
+        const delta = ideal - avg;
+        if (Math.abs(delta) < 1e-9) continue;
+        const direction = delta > 0 ? 1 : -1;
+        const plan = simulateCouncilBill(st, authorityId, issueId, direction, ranks, scope);
+        const anyEffect = scope.some((did) => plan.after[did] !== (Number(st.runtime.policies?.[did]?.[issueId]) || 0));
+        if (!anyEffect) continue;
+        const score = Math.abs(delta);
+        if (!best || score > best.score + 1e-9) {
+          best = { partyId, issueId, direction, score, issueName: issue.name, label: direction > 0 ? issue.high : issue.low };
+        }
+      }
+      if (!best) continue;
+      const key = `${best.issueId}:${best.direction}`;
+      const old = candidates.get(key);
+      if (!old || (seats[partyId] || 0) > (seats[old.partyId] || 0)) candidates.set(key, best);
+    }
+    const totalParticipantSeats = participantIds.reduce((sum, id) => sum + (seats[id] || 0), 0);
+    let winner = null;
+    for (const candidate of candidates.values()) {
+      const meanBefore = meanPolicyOn(st, scope, candidate.issueId);
+      const plan = simulateCouncilBill(st, authorityId, candidate.issueId, candidate.direction, ranks, scope);
+      const meanAfter = meanFromValues(st, scope, (did) => plan.after[did]);
+      const supportingPartyIds = [];
+      let supportingSeats = 0;
+      for (const partyId of participantIds) {
+        if (voteWithShock(st, partyId, candidate.issueId, meanBefore, meanAfter).vote === 'yes') {
+          supportingPartyIds.push(partyId);
+          supportingSeats += seats[partyId] || 0;
+        }
+      }
+      if (!winner || supportingSeats > winner.supportingSeats ||
+        (supportingSeats === winner.supportingSeats && candidate.score > winner.score + 1e-9)) {
+        winner = { ...candidate, supportingSeats, supportingPartyIds };
+      }
+    }
+    if (!winner) return null;
+    const issue = getIssue(st, winner.issueId);
+    return {
+      partyId: winner.partyId,
+      issueId: winner.issueId,
+      direction: winner.direction,
+      score: winner.score,
+      issueName: issue.name,
+      directionLabel: winner.label,
+      title: `《${issue.name}（${winner.label}）参政议政建议案》`,
+      participantAdvisory: true,
+      participantSeats: totalParticipantSeats,
+      supportingSeats: winner.supportingSeats,
+      supportingPartyIds: winner.supportingPartyIds
+    };
+  }
+
+  /** 哪些可执政党团愿意为一条参政议政建议联合署名（按同一套投票偏好计算）。 */
+  function advisoryCoSponsorIds(st, suggestion, seated, seats, scope, ranks, authorityId) {
+    const meanBefore = meanPolicyOn(st, scope, suggestion.issueId);
+    const plan = simulateCouncilBill(st, authorityId, suggestion.issueId, suggestion.direction, ranks, scope);
+    const meanAfter = meanFromValues(st, scope, (did) => plan.after[did]);
+    return (seated || []).filter((partyId) => {
+      const party = getParty(st, partyId);
+      return partyCanGovern(st, party)
+        && voteWithShock(st, partyId, suggestion.issueId, meanBefore, meanAfter).vote === 'yes';
+    });
+  }
+
+  /**
+   * 把建议案交给已合并的正式提案列表（普通/联盟/政府）；可能追加一条跨轨联合提案。
+   * 在议员投票前调用。建议案本身不是普通法案，不会进入 proposed/passed 分母。
+   */
+  function processParticipantAdvisory(st, authorityId, issueIds, seated, seats, scope, ranks, proposals) {
+    if (!dualTrackActive(st)) return;
+    const suggestion = participantAdvisoryProposal(st, issueIds, seated, seats, scope, ranks, authorityId);
+    if (!suggestion) return;
+    const seq = (Number(st.runtime.participantAgendaSeq) || 0) + 1;
+    st.runtime.participantAgendaSeq = seq;
+    const id = `adv-${st.runtime.term}-${authorityId}-${seq}`;
+    const same = proposals.find((p) => p.issueId === suggestion.issueId && p.direction === suggestion.direction) || null;
+    const gov = st.runtime?.government || null;
+    const np = nationalParliamentOf(st);
+    const isNational = !!np && (np.kind === 'bicameral' ? np.body.id === authorityId : np.primaryChamber.id === authorityId);
+    const coSponsors = advisoryCoSponsorIds(st, suggestion, seated, seats, scope, ranks, authorityId);
+    const governingSeats = (seated || []).reduce((sum, id) => {
+      const p = getParty(st, id);
+      return sum + (partyCanGovern(st, p) ? (seats[id] || 0) : 0);
+    }, 0);
+    const cabinetIds = new Set((gov && isNational) ? (gov.cabinetMemberIds || []) : []);
+    const cabinetSponsors = coSponsors.filter((id) => cabinetIds.has(id));
+    const coSponsorSeats = coSponsors.reduce((sum, id) => sum + (seats[id] || 0), 0);
+    const qualifiesJoint = coSponsors.length > 0
+      && (cabinetSponsors.length > 0 || coSponsorSeats >= Math.ceil(governingSeats * 0.2));
+
+    let outcome;
+    let reasonCode = null;
+    if (same && same.governmentBill === true) outcome = 'adopted';
+    else if (qualifiesJoint) outcome = 'joint';
+    else if (same) outcome = 'merged';
+    else if (isNational && gov) {
+      outcome = 'refused';
+      const target = Number(gov.commonPositions?.[suggestion.issueId]);
+      const avg = meanPolicyOn(st, scope, suggestion.issueId);
+      reasonCode = Number.isFinite(target) && (target - avg) * suggestion.direction < -1e-9
+        ? 'government_opposes_direction'
+        : 'no_matching_government_bill';
+    } else {
+      outcome = 'submitted';
+      reasonCode = isNational ? 'no_executive' : 'local_no_executive';
+    }
+
+    suggestion.id = id;
+    suggestion.term = st.runtime.term;
+    suggestion.councilId = authorityId;
+    suggestion.outcome = outcome;
+    suggestion.reasonCode = reasonCode;
+    // 跨轨联合提案已直接进入正式立法流程，不再把“行政机关是否另行答复”算进回应率。
+    suggestion.governmentResponseExpected = !!(isNational && gov) && outcome !== 'joint';
+    suggestion.jointSponsorIds = qualifiesJoint ? coSponsors.slice() : [];
+    suggestion.possibleSponsorIds = coSponsors.slice();
+    st.runtime.participantAgenda.push(suggestion);
+
+    if (outcome === 'adopted' || outcome === 'merged' || outcome === 'joint') {
+      let target = same;
+      if (!target && outcome === 'joint') {
+        target = {
+          partyId: suggestion.partyId,
+          issueId: suggestion.issueId,
+          direction: suggestion.direction,
+          score: suggestion.score,
+          issueName: suggestion.issueName,
+          label: suggestion.directionLabel,
+          participantAdvisoryIds: [id],
+          participantJoint: true,
+          jointSponsorIds: coSponsors.slice()
+        };
+        proposals.push(target);
+      }
+      if (target) {
+        target.participantAdvisoryIds = Array.from(new Set([...(target.participantAdvisoryIds || []), id]));
+        if (outcome === 'joint') {
+          target.participantJoint = true;
+          target.jointSponsorIds = Array.from(new Set([...(target.jointSponsorIds || []), ...coSponsors]));
+        } else if (outcome === 'adopted') {
+          target.participantAdoptedFromAdvisory = true;
+        } else if (outcome === 'merged') {
+          target.participantMergedAdvisory = true;
+        }
+      }
+    }
+  }
+
+  /** 在立法结束、报告生成前，把建议案和其导入/联合/采纳的法案 id 对起来。 */
+  function linkParticipantAgendaToBills(st, bills) {
+    for (const s of st.runtime?.participantAgenda || []) {
+      const linked = (bills || []).filter((b) => (b.participantAdvisoryIds || []).includes(s.id));
+      s.billIds = linked.map((b) => b.id);
+      s.billTitles = linked.map((b) => b.title);
+      s.billPassed = linked.length ? linked.some((b) => b.passed) : null;
+      if (linked.length) s.billId = linked[0].id;
+    }
+  }
+
+  function participantMetrics(st) {
+    const list = st.runtime?.participantAgenda || [];
+    const count = (outcome) => list.filter((s) => s.outcome === outcome).length;
+    const expected = list.filter((s) => s.governmentResponseExpected === true);
+    const responded = expected.filter((s) => ['adopted', 'merged', 'refused'].includes(s.outcome)).length;
+    return {
+      total: list.length,
+      adopted: count('adopted'),
+      merged: count('merged'),
+      joint: count('joint'),
+      refused: count('refused'),
+      submitted: count('submitted'),
+      accepted: count('adopted') + count('merged') + count('joint'),
+      responseExpected: expected.length,
+      responded,
+      responseRate: expected.length ? roundTo(responded / expected.length * 100, 1) : null,
+      linkedBills: list.filter((s) => (s.billIds || []).length).length,
+      passedLinkedBills: list.filter((s) => s.billPassed === true).length
+    };
+  }
+
   function runElections(state) {
     const order = topologicalCouncils(state);
     const scopes = scopeMap(state);
@@ -8685,12 +8941,13 @@ html[lang="en"] .node.district .node-title {
     const seated = partyIds.filter((id) => (seats[id] || 0) > 0);
     seated.sort((a, b) => (seats[b] || 0) - (seats[a] || 0) || partyIds.indexOf(a) - partyIds.indexOf(b));
     if (!seated.length) return bills;
+    const governingProposers = seated.filter((id) => partyCanGovern(st, getParty(st, id)));
     const scopes = scopeMap(st);
     const scope = Array.from(scopes.get(council.id) || []);
     const ranks = councilRankInfo(st, scopes);
 
     const proposals = [];
-    for (const partyId of seated) {
+    for (const partyId of governingProposers) {
       const party = getParty(st, partyId);
       let best = null;
       for (const issueId of council.issues || []) {
@@ -8774,6 +9031,7 @@ html[lang="en"] .node.district .node-title {
       }
     }
     const mergedProposals = Array.from(mergedByKey.values());
+    processParticipantAdvisory(st, council.id, council.issues || [], seated, seats, scope, ranks, mergedProposals);
 
     for (const proposal of mergedProposals) {
       const issue = getIssue(st, proposal.issueId);
@@ -8825,6 +9083,11 @@ html[lang="en"] .node.district .node-title {
         governmentName: proposal.governmentName || null,
         publicResponse: proposal.publicResponse === true,
         publicPreference: proposal.publicResponse ? roundTo(proposal.preferenceMean, 3) : null,
+        participantAdvisoryIds: (proposal.participantAdvisoryIds || []).slice(),
+        participantJoint: proposal.participantJoint === true,
+        jointSponsorIds: (proposal.jointSponsorIds || []).slice(),
+        participantAdoptedFromAdvisory: proposal.participantAdoptedFromAdvisory === true,
+        participantMergedAdvisory: proposal.participantMergedAdvisory === true,
         issueId: proposal.issueId,
         issueName: issue.name,
         direction: proposal.direction,
@@ -8911,7 +9174,8 @@ html[lang="en"] .node.district .node-title {
 
   function buildChamberProposals(st, issueIds, seated, seats, scope, ranks, authorityId, coalitions = []) {
     const proposals = [];
-    for (const partyId of seated) {
+    const governingProposers = seated.filter((id) => partyCanGovern(st, getParty(st, id)));
+    for (const partyId of governingProposers) {
       const party = getParty(st, partyId);
       let best = null;
       for (const issueId of issueIds || []) {
@@ -8985,7 +9249,9 @@ html[lang="en"] .node.district .node-title {
         }
       }
     }
-    return Array.from(merged.values());
+    const mergedProposals = Array.from(merged.values());
+    processParticipantAdvisory(st, authorityId, issueIds || [], seated, seats, scope, ranks, mergedProposals);
+    return mergedProposals;
   }
 
   function voteChamberOnProposal(st, chamber, actor, proposal, scope, ranks, authorityId) {
@@ -9171,6 +9437,11 @@ html[lang="en"] .node.district .node-title {
         governmentName: proposal.governmentName || null,
         publicResponse: proposal.publicResponse === true,
         publicPreference: proposal.publicResponse ? roundTo(proposal.preferenceMean, 3) : null,
+        participantAdvisoryIds: (proposal.participantAdvisoryIds || []).slice(),
+        participantJoint: proposal.participantJoint === true,
+        jointSponsorIds: (proposal.jointSponsorIds || []).slice(),
+        participantAdoptedFromAdvisory: proposal.participantAdoptedFromAdvisory === true,
+        participantMergedAdvisory: proposal.participantMergedAdvisory === true,
         coalitionAgreement: (proposal.coalitionMemberIds || []).length
           ? { coalitionIds: (proposal.coalitionIds || []).slice(), memberIds: proposal.coalitionMemberIds.slice(), dissenters: (lowerVote.coalitionDissent || []).slice() }
           : null,
@@ -9499,10 +9770,11 @@ html[lang="en"] .node.district .node-title {
   /**
    * 议会执行效率（v0.8）：
    *   score = 法案通过率 × (1 − 制度臃肿度)
-   * 制度臃肿度是透明的结构成本，单位是百分点：
-   *   − 超过 1 个立法机构的部分：每个 +6
-   *   − 超过 1 个议院的部分：每个 +4
-   *   − 超过每百万人口 25 席的部分：每席 +0.5
+   * 制度结构成本，单位是百分点（v0.20.0 重标定）：
+   *   − 超过 1 个立法机构的部分：每个 +4
+   *   − 超过 1 个议院的部分：每个 +3
+   *   − 正式席位超过每百万人口 30 席的部分：每席 +0.5
+   *   结构成本 ≥40 才标出“制度臃肿”标签（此前30；4.4席/百万的4机构4议院不再被贴标签）
    *   上限 65。
    * 通过率本身反映政党否决/拉扯造成的空转；上院否决、推翻尝试另作诊断标签。
    * 没有提案时 score 为 null（无议程），不把“没事可做”误判为效率 0。
@@ -9513,13 +9785,20 @@ html[lang="en"] .node.district .node-title {
     const councils = state.councils || [];
     const chamberCount = councils.length;
     const totalSeats = councils.reduce((sum, c) => sum + chamberSeatTotal(state, c), 0);
+    // v0.18：参政议政席位是双轨制的制度安排，不算“臃肿”的结构成本；
+    // 结构成本按原设正式席位计算，否则增加参政席位本身就会让改革必然扣分。
+    const structureSeats = councils.reduce((sum, c) => sum + (Number(c.seats) || 0), 0);
+    const participantSeatsExcluded = Math.max(0, totalSeats - structureSeats);
     const popWan = (state.districts || []).reduce((sum, d) => sum + Math.max(0, Number(d.popWan) || 0), 0);
     const populationMillion = popWan / 100;
-    const seatsPerMillion = populationMillion > 0 ? roundTo(totalSeats / populationMillion, 1) : 0;
+    const seatsPerMillion = populationMillion > 0 ? roundTo(structureSeats / populationMillion, 1) : 0;
     const extraAuthorities = Math.max(0, authorityCount - 1);
     const extraChambers = Math.max(0, chamberCount - 1);
-    const excessSeatRate = Math.max(0, seatsPerMillion - 25);
-    const bloatPct = roundTo(Math.min(65, extraAuthorities * 6 + extraChambers * 4 + excessSeatRate * 0.5), 1);
+    const excessSeatRate = Math.max(0, seatsPerMillion - EFFICIENCY_SEAT_THRESHOLD_PER_MILLION);
+    const bloatPct = roundTo(Math.min(65,
+      extraAuthorities * EFFICIENCY_EXTRA_AUTHORITY_PENALTY
+      + extraChambers * EFFICIENCY_EXTRA_CHAMBER_PENALTY
+      + excessSeatRate * 0.5), 1);
     const list = bills || [];
     const proposed = list.length;
     const passed = list.filter((b) => b.passed).length;
@@ -9532,7 +9811,7 @@ html[lang="en"] .node.district .node-title {
     const overrideAttempts = list.filter((b) => b.bicameral && b.bicameral.override && b.bicameral.override.attempted).length;
     const overrideFailures = list.filter((b) => b.status === 'override_failed').length;
     const flags = [];
-    if (bloatPct >= 30) flags.push('bloat');
+    if (bloatPct >= EFFICIENCY_BLOAT_FLAG_PCT) flags.push('bloat');
     if (throughputPct != null && throughputPct < 60) flags.push('partisan');
     if (upperVetoes > 0) flags.push('bicameral');
     let level = 'no_agenda';
@@ -9546,8 +9825,12 @@ html[lang="en"] .node.district .node-title {
       authorities: authorityCount,
       chambers: chamberCount,
       totalSeats,
+      structureSeats,
+      participantSeatsExcluded,
       populationMillion: roundTo(populationMillion, 2),
       seatsPerMillion,
+      seatThresholdPerMillion: EFFICIENCY_SEAT_THRESHOLD_PER_MILLION,
+      bloatFlagPct: EFFICIENCY_BLOAT_FLAG_PCT,
       extraAuthorities,
       extraChambers,
       excessSeatRate: roundTo(excessSeatRate, 1),
@@ -9590,12 +9873,27 @@ html[lang="en"] .node.district .node-title {
     const floorBonus = roundTo(subtotal - ordinaryAfter, 1);
     subtotal = roundTo(clamp(subtotal + budgetBonus, 0, 100), 1);
     const previousStreak = Number.isFinite(Number(state.runtime?.deadlockStreak)) ? Number(state.runtime.deadlockStreak) : 0;
-    const deadlockStreak = passed === 0 ? previousStreak + 1 : 0;
-    // v0.11.1：连续没有任何法案通过才会触发百分比惩罚；只要一届通过一宗就清零。
-    // 第2届额外扣当时信任的40%，第3届起额外扣55%（“过半”）。常规逐案扣分照旧。
-    const deadlockPct = deadlockStreak >= 3 ? 55 : deadlockStreak === 2 ? 40 : 0;
+    // v0.19：只有“有正式提案、但一宗都没通过”才算一次有效零通过。
+    // 0提案（无议程/稳定均衡）和纯司法撤销都不是议会僵局：计数清零、不扣百分比。
+    const hadRejectedBusiness = rejected > 0;
+    const deadlockStreak = passed === 0 && hadRejectedBusiness ? previousStreak + 1 : 0;
+    // v0.19 平衡：第2届额外扣20%，第3届起扣30%（旧值40%/55%过重且恢复困难）；
+    // 连续僵局期间保留15分信任底，不再被百分比惩罚一路压到0。
+    const deadlockPct = deadlockStreak >= 3 ? TRUST_DEADLOCK_PCT_3 : deadlockStreak === 2 ? TRUST_DEADLOCK_PCT_2 : 0;
     const deadlockPenalty = roundTo(-subtotal * deadlockPct / 100, 1);
-    const after = roundTo(clamp(subtotal + deadlockPenalty, 0, 100), 1);
+    let after = roundTo(clamp(subtotal + deadlockPenalty, 0, 100), 1);
+    let deadlockFloorBonus = 0;
+    if (deadlockPenalty < 0 && subtotal > 0 && after < TRUST_DEADLOCK_FLOOR) {
+      deadlockFloorBonus = roundTo(TRUST_DEADLOCK_FLOOR - after, 1);
+      after = TRUST_DEADLOCK_FLOOR;
+    }
+    // v0.19 恢复：已经跌到普通信任底25以下时，只要这一届有法案通过，
+    // 就把信任从“越拖越低”的泥潭拉回至少30；高于25后照常按逐案/预算规则结算。
+    let recoveryBonus = 0;
+    if (passed > 0 && before < TRUST_NORMAL_FLOOR && after < TRUST_RECOVERY_TARGET) {
+      recoveryBonus = roundTo(TRUST_RECOVERY_TARGET - after, 1);
+      after = roundTo(clamp(after + recoveryBonus, 0, 100), 1);
+    }
     const delta = roundTo(after - before, 1);
     state.runtime.deadlockStreak = deadlockStreak;
     state.runtime.trust = after;
@@ -9617,7 +9915,9 @@ html[lang="en"] .node.district .node-title {
       budgetBonus,
       deadlockStreak,
       deadlockPct,
-      deadlockPenalty
+      deadlockPenalty,
+      deadlockFloorBonus,
+      recoveryBonus
     };
   }
 
@@ -10685,6 +10985,7 @@ html[lang="en"] .node.district .node-title {
       lawSeq: st.runtime.lawSeq
     };
     const runLegislationStage = () => {
+      st.runtime.participantAgenda = [];
       const stageBills = [];
       for (const ref of orderRefs) {
         if (ref.type === 'council') {
@@ -10723,6 +11024,7 @@ html[lang="en"] .node.district .node-title {
       }
     }
     st.runtime.currentShock = null;
+    linkParticipantAgendaToBills(st, bills);
     const passedBills = bills.filter((b) => b.passed);
     applyBillFeedback(st, passedBills, startPrefs);
     const afterBillsSupport = snapshotSupport(st);
@@ -10809,6 +11111,8 @@ html[lang="en"] .node.district .node-title {
       coalitionEvents,
       government,
       judiciary,
+      participantAgenda: clone(st.runtime.participantAgenda || []),
+      participantMetrics: participantMetrics(st),
       dissolution: budget && budget.dissolved ? budget.dissolution : null,
       agenda: bills.length === 0 ? proposalAgendaAudit(st, bills) : null,
       policies: clone(st.runtime.policies),
@@ -12915,10 +13219,10 @@ html[lang="en"] .node.district .node-title {
             <div class="rule-item"><h4>法案与投票</h4><p>每届每个有席位的党团，在每个有席位的议会提出一张法案卡，把某项议题往自己立场拨一格；同议题同方向的提案合并。党团整体投票：法案使结果更接近本党立场就赞成，更远就反对，一样就弃权。</p></div>
             <div class="rule-item"><h4>民意回响</h4><p>每部通过的法案按通过顺序逐案结算：如果选区的民意理想位置因此更接近法律，该区投赞成票的党团支持率上升、投反对票的下降；若更远则反过来。每张法案卡都显示它带来的“通过后的民意回响”，不同层级、不同议院通过的不同议案只在各自改变的选区生效。选区偏好由该区各党支持率与它们的立场加权生成。</p></div>
             <div class="rule-item"><h4>时间流动与随机事件</h4><p>右上角可让时间持续流动，也可暂停、继续并选择 1× / 2× / 4× 流速；还可编辑「每届」时长（1× 下 1–60 秒，默认 3 秒），运行中修改会保留已完成的比例。时间不会因为连续零通过而自动停；只有你按暂停，或制度体检不通过时才会停。每届结束后，每个选区至少发生 1 件本区随机事件（约 1/3 概率再发生 1 件）：随机抽一个得利党和一个失分党，前者加、后者减同样的 swing 点，再归一为 100。事件只改本区支持率，并影响下一次选举。随机序列由事件种子决定，同种子可复现；在「事件框」可换一组种子，在「社会设定」可关闭随机事件。</p></div>
-            <div class="rule-item"><h4>议会执行效率</h4><p>观察台给出当届“议会执行效率”＝法案通过率 ×（1−结构成本），分数 0–100。结构成本衡量臃肿：比 1 个立法机构每多 1 个 +6 点，比 1 个议院每多 1 个 +4 点，总席位超过每百万人口 25 席的部分每席 +0.5 点，最高 65 点。通过率低会标出“政党拉扯”；存在上院否决或推翻失败会标出“两院摩擦”；结构成本 ≥30 会标出“制度臃肿”。没有提案时不计效率分（“— / 暂无议程”），仍显示结构成本。它是比较你所搭制度的诊断工具，不是对真实政治的测量。</p></div>
+            ${ui.lang === 'en' ? `<div class="rule-item"><h4>Legislative Efficiency</h4><p>The Reports tab shows Legislative Efficiency = Bill passage rate × (1 − structural cost), scored 0–100. Structural cost (v0.20.0 recalibration): each extra legislative authority adds 4 points; each extra chamber adds 3; formal seats above 30 per million people add 0.5 each, capped at 65 points. A low passage rate is tagged “Partisan wrangling”; an upper-chamber veto or failed override is tagged “Bicameral friction”; the “Institutional bloat” badge now needs structural cost ≥40. A small multi-level system at 4.4 seats per million is no longer labelled bloated just for its four authorities and chambers (its density is also below the 30-seat threshold). With no Bills, efficiency is not scored (“— / No agenda”), but structural cost is still shown. It is a diagnostic for comparing systems you build, not a measure of real politics.</p></div>` : `<div class="rule-item"><h4>议会执行效率</h4><p>观察台给出当届“议会执行效率”＝法案通过率 ×（1−结构成本），分数 0–100。结构成本（v0.20.0 重标定）：比 1 个立法机构每多 1 个 +4 点，比 1 个议院每多 1 个 +3 点，正式席位超过每百万人口 30 席的部分每席 +0.5 点，最高 65 点。通过率低会标出“政党拉扯”；存在上院否决或推翻失败会标出“两院摩擦”；结构成本 ≥40 才标出“制度臃肿”：4.4 席/百万的小型多级制度不会被仅因4个机构/议院贴这个标签（该密度本身也低于30席/百万的席位起征点）。没有提案时不计效率分（“— / 暂无议程”），仍显示结构成本。它是比较你所搭制度的诊断工具，不是对真实政治的测量。</p></div>`}
             ${ui.lang === 'en'
               ? `<div class="rule-item"><h4>Public trust, parliamentary shocks and vote trading</h4><p>The Public Trust score starts at 60 and ranges 0–100. Each term: +0.4 per Bill passed, −0.8 per Bill rejected, an extra −0.6 per upper-chamber veto and −0.4 per failed override, and −0.04 per point of structural bloat. It is neither policy alignment nor party support. In Society, enable “Real politics: shocks and vote trading”. From Term 2 onward there is a 62% chance each term of a parliamentary shock that tilts every party's vote on one issue by roughly 0.72–1.17 points toward the event's direction, and can change the result. Two failed Bills in a unicameral council may also be paired in a vote trade: each sponsor votes Yes on the other's Bill so both can pass, and they are marked as a vote trade.</p></div>`
-              : `<div class="rule-item"><h4>民意信任、议会突发事件与利益交换</h4><p>“民意信任度”起始 60，范围 0–100。每届：每通过 1 件法案 +0.4；每否决 1 件 −0.8；每件上院否决额外 −0.6；每次推翻失败额外 −0.4；制度臃肿度每 1 点 −0.04；普通扣分在信任高于25时最低停在25。连续2届没有任何法案通过，额外扣常规后信任的40%；第3届起55%；某届通过至少一宗即清零。它不是政策契合度，也不是政党支持率。在“社会设定”可以开启“现实政治：突发事件与利益交换”。开启后从第 2 届起，每届约 62% 概率出现 1 个议会突发事件：让各党在该议题的投票临时向事件方向偏移约 0.72–1.17 格，可能改变表决结果。普通一院制议会中，两个失败法案的提案党还可能互投赞成，让两案同时通过，并标记为“利益交换”。</p></div>`}
+              : `<div class="rule-item"><h4>民意信任、议会突发事件与利益交换</h4><p>“民意信任度”起始 60，范围 0–100。每届：每通过 1 件法案 +0.4；每否决 1 件 −0.8；每件上院否决额外 −0.6；每次推翻失败额外 −0.4；结构成本（效率卡中的制度结构成本）每 1 点 −0.04；普通扣分在信任高于25时最低停在25。连续有效零通过仅指“有正式提案、但没有任何一宗通过”，0提案不算僵局：第2届额外扣20%，第3届起扣30%；有效僵局期间保留15分信任底；信任低于25时若某届通过法案会破局回补到至少30分。它不是政策契合度，也不是政党支持率。在“社会设定”可以开启“现实政治：突发事件与利益交换”。开启后从第 2 届起，每届约 62% 概率出现 1 个议会突发事件：让各党在该议题的投票临时向事件方向偏移约 0.72–1.17 格，可能改变表决结果。普通一院制议会中，两个失败法案的提案党还可能互投赞成，让两案同时通过，并标记为“利益交换”。</p></div>`}
             ${ui.lang === 'en'
               ? `<div class="rule-item"><h4>National budget and party alliances</h4><p>Enable the annual national budget in Society. Revenue = total population in ten-thousands × 0.5 fiscal units; each point of a party’s Public Spending position moves its ideal budget by 8% of revenue. The proposer can be the largest party group (its own ideal) or the Finance Committee (the seat-weighted average of party ideals). Parties vote Yes when the proposal is closer to their ideal than last term’s ceiling; an unchanged continuation is accepted. With a party-group proposer, alliance members are whipped to Yes. Passed: debt changes by spending − revenue, trust +0.8. Failed: the public-spending scale falls one step in every district, the ceiling is cut to 90%, the largest party loses 3 support points (6 if dissolved) and trust falls 4.0 (another 3.0 if dissolved). After two consecutive failures the national parliament is dissolved and the prototype re-runs all elections before continuing. Unbanned parties with a mean platform distance ≤1 automatically form alliances; the alliance leader is chosen by national lower-chamber seats. When Alliance negotiation is enabled in Society, each alliance adopts a seat-weighted common platform, jointly backs one compromise Bill per chamber each term and whips its seated members to vote Yes; its seats are measured against the chamber majority. If real politics is also enabled, fiscal shocks adjust this budget’s revenue by event type.</p></div>`
               : `<div class="rule-item"><h4>国家预算与党派联盟</h4><p>在“社会设定”开启年度国家预算。财政收入 = 总人口（万人）× 0.5 个财政单位；各党在「公共支出」上的每 1 点立场，理想预算相差财政收入的 8%。提案者可选最大党团（用自己的理想预算）或财政委员会（各党理想的席位加权平均）。政党比较提案与上届支出上限，更接近自己理想则赞成；与上届完全相同的延续预算视为赞成。最大党团提案时，其联盟成员被党鞭要求投赞成。预算通过：债务按“支出−收入”变化，信任 +0.8。预算未过：所有选区的公共支出刻度降 1 格，支出上限自动乘 0.9，最大党团在各选区扣 3 点支持率（若解散则扣 6 点），信任 −4.0（若解散再 −3.0）。连续两届未通过：解散全国议会，本原型会重新选举全部议会，再由新议会继续本届立法。未查禁政党按紧凑规则结盟：成员两两平均立场距离≤1，领袖按国家下院/唯一议院现有席位指定。联盟内部成员在法案表决中赞成与反对分裂、或被党鞭压下自然异议，会累积张力；张力达到10后下届开始前瓦解，旧成员短期不能彼此重组，但可与其他党另组新盟。开启“党派联盟协商”后，每个联盟按成员议席加权形成共同纲领，在每个议院每届联合支持一宗妥协法案并按党鞭投赞成，席位超过议院半数即拥有绝对多数。若同时开启现实政治，财政相关突发事件还会按类型调整本届预算收入。</p></div>`}
@@ -13280,9 +13584,11 @@ html[lang="en"] .node.district .node-title {
       </ol>
       ${validationBoxHtml(v)}
       <div class="info-panel">
-        <strong>${tr('原型 v0.17.0 · 本版概览：', 'Prototype v0.17.0 · What this build includes:')}</strong>
+        <strong>${tr('原型 v0.20.0 · 本版概览：', 'Prototype v0.20.0 · What this build includes:')}</strong>
         ${tr('支持一院制与两院制的国家议会、地方议事机构与分级立法；可暂停和加速的时间流动、自定义每届时长、选区随机事件、逐法案民意回响；党派联盟与共同纲领、国家预算、民意信任、突发事件、利益交换与查禁政党。', 'A unicameral or bicameral National Parliament, local councils and multi-level legislation; pausable and accelerated time flow, a configurable term length, district random events and per-Bill public feedback; party alliances and common agendas, a national budget, public trust, political shocks, deal-making and party bans.')}
-        ${tr('还可开启双轨议席并成立参政党：原设席位作为执政议席，仅可执政党竞争；按比例追加参政议政席位，仅参政党竞争。参政党可提案、表决，但不能加入联盟、组阁或担任元首。', 'Dual-track seats can also be enabled once a participant party exists: original seats become governing seats contested only by governing-eligible parties, while extra participant seats are added for participant parties only. Participant parties may propose and vote on Bills, but cannot join alliances, govern or hold the head-of-state office.')}
+        ${tr('v0.20.0 重标定制度结构成本：每多一个立法机构 +4（原6）、每多一个议院 +3（原4）、正式席位超过每百万人口 30 席起征（原25）；结构成本 ≥40 才标出“制度臃肿”（原30）。4.4 席/百万的四个立法机构/四个议院小型多级制度，结构成本从旧口径30降到21，不再被贴“制度臃肿”；其席位密度也低于30席的起征点。', 'v0.20.0 recalibrates the structural cost of institutions: +4 per extra legislative authority (was 6), +3 per extra chamber (was 4), and the formal-seat density threshold rises from 25 to 30 seats per million. The “Institutional bloat” badge now needs structural cost ≥40 (was 30). A small four-authority, four-chamber system at 4.4 seats per million falls from 30 to 21 under the old cost weights and is no longer labelled bloated; its seat density is also below the 30-seat threshold.')}
+        ${tr('v0.19.0 重做民意信任的长期僵局规则：只有“有正式提案但一宗也没通过”才算有效零通过，0提案不算僵局、计数清零且不扣百分比；第2届额外扣20%，第3届起扣30%，僵局期间有15分信任底；信任低于25时只要某届有法案通过，破局回补到至少30分。', 'v0.19.0 rebalances Public Trust during long deadlocks: only a term with formal Bills proposed but none passed counts as an effective zero-pass term. A zero-proposal term is not a deadlock: it resets the streak and takes no percentage cut. The 2nd effective zero-pass term deducts an additional 20%, and from the 3rd onward 30%, with a 15-point trust floor during an active deadlock. If trust is below 25 and a Bill passes, it returns to at least 30.')}
+        ${tr('还可开启双轨议席并成立参政党：原设席位作为执政议席，仅可执政党竞争；按比例追加参政议政席位，仅参政党竞争。参政党可对正式法案表决，但不能加入联盟、组阁或担任元首。v0.18.0 起，参政党不再提普通党团法案：每院每届集中提出一宗参政议政建议案，政府回应采纳、并入或拒绝；获跨轨联合署名或并入同方向正式法案后才进入普通表决。参政议政建议案不计入法案通过率，追加的参政议政席位不计入结构成本。', 'Dual-track seats can also be enabled once a participant party exists: original seats become governing seats contested only by governing-eligible parties, while extra participant seats are added for participant parties only. Participant parties may vote on formal Bills, but cannot join alliances, govern or hold the head-of-state office. As of v0.18.0 they no longer introduce ordinary party Bills: each chamber collectively produces one participant advisory proposal per term, and the government responds by adopting, merging or refusing it. It enters the ordinary vote only if it receives cross-track joint sponsorship or is merged into a same-direction formal Bill. Advisory proposals are excluded from the Bill pass rate, and added participant seats are excluded from structural cost.')}
         ${tr('「中央行政机关」为可选层：支持总统制或议会制、总统选举或礼仪性国家元首选举、内阁与部门、政府法案、内阁预算、不信任案、总统弹劾案、政府执政效率与独立的内阁满意度；议会制还可开启无党派礼仪性元首。', 'The Central Executive is an optional layer: presidential or parliamentary systems, presidential or ceremonial head-of-state elections, cabinets and departments, government Bills, an executive budget, no-confidence motions, presidential impeachment, and government efficiency with an independent cabinet-approval index. Parliamentary systems may also allow a nonpartisan ceremonial head of state.')}
         ${tr('政府每届按有主管议题的部门各提一宗政府法案；否决一宗政府法案或内阁预算会自动触发不信任案，否决政府法案对内阁满意度的扣分更重（−2.0/宗）。v0.17.0 起，原先议题库的10项（教育投入、医疗保障、社会保障、住房政策、劳动保护、数字监管、能源转型、移民政策、国防安全、科技投入）全部成为默认议题：新预设共有14项议题，每个议院/两院机关的默认权责都包含它们，四个政党的纲领也覆盖并重写了全部14项。议题库保留为“删除后恢复默认议题”的入口；自定义新增仍上限16项。', 'Each department with a portfolio proposes one government Bill per term. Rejecting a government Bill or the executive budget triggers an automatic no-confidence vote, and each rejected government Bill costs −2.0 approval. As of v0.17.0 the ten former library topics (education spending, healthcare, social security, housing, labour protection, digital regulation, energy transition, immigration, national defence and research spending) are all default issues. New presets have 14 issues, every council or bicameral parliament lists all 14 in its default remit, and all four parties have a rewritten, complete 14-issue platform. The issue library remains as a way to restore a deleted default topic; custom additions still have a limit of 16 issues total.')}
         ${tr('「司法机关」也是默认关闭的可选层：宪法法院7名中立专业法官按明文护栏审查每宗已通过的国家法律（两院制包括两院程序后的最终成法法案）。每个议题可设最低线、最高线或两者；法律把政策刻度继续推向护栏外即属违宪：整宗法律不生效、政策回滚、不产生民意回响；不算议会否决、不触发不信任、不计入公共信任的否决惩罚，但计入政府效率的未兑现。国家议会通过的法律自动送审。司法机关启用后像中央行政机关一样以可拖拽画布节点出现，位置会被记住，并画一条到国家议会的「违宪审查」线。中央行政机关放置后自动用政体关系线连接国家议会，线上直接标出「总统制 · 总统独立于议会」或「议会制 · 政府对议会负责」；该线随政体切换线型和标签。两条制度关系线都不写入选票用的 state.links。', 'The Judiciary is another optional layer, off by default: seven neutral professional judges on the Constitutional Court review every enacted national law against explicit guardrails (in bicameral systems, final Bills after both chambers). Each issue can have a minimum, a maximum or both. If a law pushes the effective policy further beyond a guardrail, the whole law is struck down: it does not take effect, policy rolls back and there is no public feedback. It is not a parliamentary rejection, does not trigger no-confidence, and is not counted in Public Trust’s reject penalty, but it counts as undelivered for government efficiency. National Bills are reviewed automatically. Once enabled, the Judiciary also appears as a draggable canvas node like the Central Executive, remembers its position, and draws a “Judicial review” line to the national parliament. Once placed, the Central Executive draws a regime-relationship line to the national parliament, labelled “Presidential · independent of parliament” or “Parliamentary · accountable to parliament”; the line changes style and label with the regime. Neither derived institutional line is stored in the electoral state.links.')}
@@ -13899,7 +14205,7 @@ html[lang="en"] .node.district .node-title {
       ? tr('未开启：所有政党仍按普通单轨议席竞选。', 'Off: all parties still compete for the same single-track seats.')
       : !dualTrackLive
         ? tr('已开启，但尚未成立参政党：暂按单轨运行。请在下方政党卡片勾选“参政党”。', 'Enabled, but no participant party exists yet: elections remain single-track. Tick “Participant party” on a party card below.')
-        : tr(`已生效：${participantParties.length} 个参政党。以${previewName || '当前议院'}为例：原设 ${previewBaseSeats} 席为执政议席，按 ${participantPct}% 追加 ${previewParticipantSeats} 席参政议政席位，全院 ${previewBaseSeats + previewParticipantSeats} 席。`, `Active: ${participantParties.length} participant ${participantParties.length === 1 ? 'party' : 'parties'}. For ${previewName || 'the primary chamber'}: the original ${previewBaseSeats} seats are governing seats, and ${previewParticipantSeats} participant seats are added at ${participantPct}%, for ${previewBaseSeats + previewParticipantSeats} seats in total.`);
+        : tr(`已生效：${participantParties.length} 个参政党。以${previewName || '当前议院'}为例：原设 ${previewBaseSeats} 席为执政议席，按 ${participantPct}% 追加 ${previewParticipantSeats} 席参政议政席位，全院 ${previewBaseSeats + previewParticipantSeats} 席。参政党不提普通党团法案：每院每届集中提出一宗参政议政建议案，由政府回应（采纳/并入/拒绝）；只有获跨轨联合署名后或转入正式法案才进入普通表决。建议案不计入法案通过率；追加的参政议政席位也不计入结构成本。`, `Active: ${participantParties.length} participant ${participantParties.length === 1 ? 'party' : 'parties'}. For ${previewName || 'the primary chamber'}: the original ${previewBaseSeats} seats are governing seats, and ${previewParticipantSeats} participant seats are added at ${participantPct}%, for ${previewBaseSeats + previewParticipantSeats} seats in total. Participant parties no longer introduce ordinary party Bills: each chamber produces one collective advisory proposal per term, and the government responds by adopting, merging or refusing it. It enters the ordinary vote only if cross-track sponsors sign on or it is taken into a formal Bill. Advisory proposals are excluded from the Bill pass rate, and added participant seats are excluded from structural cost.`);
     const effectRule = sim.EFFECT_RULES[ui.state.meta.effectRule] ? ui.state.meta.effectRule : 'later';
     const issueCtrls = ui.state.issues.map((issue, idx) => `
       <div class="issue-editor">
@@ -14475,7 +14781,7 @@ html[lang="en"] .node.district .node-title {
       { label: tr('通过法案', 'Bills passed'), value: trust.passBonus, tone: 'good' },
       { label: tr('否决法案', 'Bills rejected'), value: trust.rejectPenalty, tone: 'bad' },
       { label: tr('上院摩擦', 'Bicameral friction'), value: trust.stagePenalty, tone: 'bad' },
-      { label: tr('制度臃肿', 'Institutional bloat'), value: trust.bloatPenalty, tone: 'bad' }
+      { label: tr('结构成本（机构/议院/席位）', 'Structural cost (institutions / chambers / seats)'), value: trust.bloatPenalty, tone: 'bad' }
     ];
     if (trust.floorBonus) {
       terms.push({
@@ -14495,10 +14801,25 @@ html[lang="en"] .node.district .node-title {
     }
     if (trust.deadlockStreak >= 2) {
       const atFloor = trust.deadlockPenalty === 0;
+      const floored = trust.deadlockFloorBonus > 0;
       terms.push({
-        label: tr(`立法僵局（连续${trust.deadlockStreak}届零通过，−${trust.deadlockPct}%${atFloor ? '，信任已触底' : ''}）`, `Legislative deadlock (${trust.deadlockStreak} zero-pass terms, −${trust.deadlockPct}%${atFloor ? ', trust already at floor' : ''})`),
+        label: tr(`立法僵局（连续${trust.deadlockStreak}届有效零通过，−${trust.deadlockPct}%${floored ? '，回补至15分信任底' : atFloor ? '，信任已触底' : ''}）`, `Legislative deadlock (${trust.deadlockStreak} effective zero-pass terms, −${trust.deadlockPct}%${floored ? ', capped by the 15-point trust floor' : atFloor ? ', trust already at floor' : ''})`),
         value: trust.deadlockPenalty,
         tone: 'bad'
+      });
+    }
+    if (trust.deadlockFloorBonus) {
+      terms.push({
+        label: tr('长期僵局信任底回补（15分）', 'Deadlock trust-floor cushion (15)'),
+        value: trust.deadlockFloorBonus,
+        tone: 'good'
+      });
+    }
+    if (trust.recoveryBonus) {
+      terms.push({
+        label: tr('破局回补（已有法案通过，回到至少30分）', 'Recovery cushion (a Bill passed; back to at least 30)'),
+        value: trust.recoveryBonus,
+        tone: 'good'
       });
     }
     return `
@@ -14509,7 +14830,7 @@ html[lang="en"] .node.district .node-title {
         <div class="trust-terms">${terms.map((term) => `<div class="trust-term ${term.tone}"><span>${esc(term.label)}</span><strong>${fmtSigned(term.value, 1)}</strong></div>`).join('')}</div>
         <details class="trust-details" data-detail-key="trust-detail:${report.term}"><summary>${tr('民意信任怎么变了？', 'How did public trust change?')}</summary><div class="trust-detail-body">
           <p>${tr('民意信任度衡量公众对议会办事过程的评价，不是政策契合度，也不是政党支持率。初始 60 分，范围 0–100。', 'Public trust measures how people view the way Parliament works. It is neither policy alignment nor party support. It starts at 60 and ranges from 0 to 100.')}</p>
-          <p>${tr('每届变化：每通过 1 件法案 +0.4；每否决 1 件 −0.8；每件上院否决额外 −0.6；每次推翻失败额外 −0.4；制度臃肿度每 1 点 −0.04。这些普通项在信任高于25时，合计后的信任最低停在25（“常规信任底回补”正分）；预算通过 +0.8，预算失败 −4.0，若因此解散再 −3.0，预算奖惩另算、可跌破25。连续2届没有任何法案通过：按常规处理后的信任额外扣40%；连续3届及以上额外扣55%；只要某届通过至少一宗法案，连续计数清零。信任已到0时不再产生负分，但信任卡仍会显示“信任已触底”。', 'Each term: +0.4 per Bill passed; −0.8 per Bill rejected; −0.6 per upper-chamber veto; −0.4 per failed override; −0.04 per point of structural bloat. When trust is above 25, these ordinary items cannot take it below 25 (the “Normal trust-floor cushion” positive item). +0.8 for a budget passed; −4.0 for a budget failure, with an extra −3.0 if parliament is dissolved: budget items are separate and can go below 25. After 2 consecutive terms with no Bill passed, deduct another 40% of trust after the regular update; from the 3rd consecutive term onward deduct 55%. One passed Bill resets the streak. At 0 trust the percentage penalty produces no further negative points, but the card still shows “trust already at floor”.')}</p>
+          <p>${tr('每届变化：每通过 1 件法案 +0.4；每否决 1 件 −0.8；每件上院否决额外 −0.6；每次推翻失败额外 −0.4；结构成本（效率卡中的制度结构成本）每 1 点 −0.04。这些普通项在信任高于25时，合计后的信任最低停在25（“常规信任底回补”正分）；预算通过 +0.8，预算失败 −4.0，若因此解散再 −3.0，预算奖惩另算、可跌破25。连续零通过只在“有正式提案、但没有任何法案通过”时累计：0提案不属于僵局，计数清零也不扣百分比；纯司法撤销也不算。第2届有效零通过额外扣20%，第3届起扣30%；僵局期间信任最低保留15分（“长期僵局信任底回补”）。已经低于25时，只要某届有法案通过，信任回到至少30分（“破局回补”），之后照常结算。' , 'Each term: +0.4 per Bill passed; −0.8 per Bill rejected; −0.6 per upper-chamber veto; −0.4 per failed override; −0.04 per point of structural cost (shown as structural bloat in the efficiency card). When trust is above 25, these ordinary items cannot take it below 25 (the “Normal trust-floor cushion” positive item). +0.8 for a budget passed; −4.0 for a budget failure, with an extra −3.0 if parliament is dissolved: budget items are separate and can go below 25. A zero-pass streak counts only when formal Bills were proposed but none passed: a zero-proposal term is not a deadlock, resets the streak and takes no percentage cut; pure judicial voiding also does not count. The 2nd effective zero-pass term deducts another 20% of trust after the regular update, and from the 3rd term onward 30%. During an active deadlock, trust is kept at a 15-point floor (the “Deadlock trust-floor cushion”). If trust is below 25 and a Bill passes, it returns to at least 30 (the “Recovery cushion”) before ordinary rules resume.')}</p>
         </div></details>
       </section>`;
   }
@@ -14603,6 +14924,67 @@ html[lang="en"] .node.district .node-title {
           <p class="hint-text">${tr('部门名称与议题由玩家设定；部长党按执政党团在相关院的席位比例分配，每个执政党保底1个。', 'Department names and issues are set by the player; minister parties are allocated by governing-party seats in the relevant chamber, with one guaranteed per governing party.')}</p>
         </div></details>
       </section>`;
+  }
+
+  function participantCardHtml(report) {
+    const agenda = report.participantAgenda || [];
+    if (!agenda.length) return '';
+    const metrics = report.participantMetrics || {};
+    const en = ui.lang === 'en';
+    const tr = (zh, enText) => (en ? enText : zh);
+    const pname = (id) => esc(en ? localizeText(partyById(id)?.name || id) : (partyById(id)?.name || id));
+    const outcomeLabels = {
+      adopted: tr('政府采纳', 'Adopted'),
+      merged: tr('并入正式法案', 'Merged'),
+      joint: tr('跨轨联合提案', 'Joint Bill'),
+      refused: tr('政府拒绝', 'Refused'),
+      submitted: tr('已登记', 'Registered')
+    };
+    const outcomeDetails = {
+      adopted: tr('与政府议程同向，已并入政府法案', 'Same direction as the government agenda; attached to a government Bill'),
+      merged: tr('与已有正式提案同向，已并入该法案', 'Same direction as an existing formal Bill; merged into it'),
+      joint: tr('获正式党团联署，进入普通立法流程', 'Cross-track sponsors signed on; now follows the ordinary legislative process'),
+      refused: tr('政府未采纳，也没有同方向正式法案可并入', 'Not adopted, and no same-direction formal Bill was available'),
+      submitted: tr('已登记为参政议政建议案', 'Registered as a participant advisory proposal')
+    };
+    const reasonLabels = {
+      government_opposes_direction: tr('政府共同纲领在方向上与建议相反。', 'The government platform points the other way.'),
+      no_matching_government_bill: tr('政府未列入同方向议程，也没有同方向正式法案可并入。', 'No same-direction government agenda item or formal Bill was available.'),
+      no_executive: tr('尚未启用中央行政机关：建议只作登记，等待政府回应。', 'No central executive is enabled; the suggestion is registered and awaits a government response.'),
+      local_no_executive: tr('地方层级暂未设行政机关：建议已登记，未进入正式法案。', 'Local executives are not modeled yet; the suggestion is registered but not turned into a Bill.')
+    };
+    const rows = agenda.map((s) => {
+      const position = en ? localizeText(s.issueName) : s.issueName;
+      const dir = en ? localizeText(s.directionLabel) : s.directionLabel;
+      const titleText = en ? `Participant advisory proposal: ${position} (${dir})` : s.title;
+      const joined = (s.jointSponsorIds || []).map(pname).join(en ? ', ' : '、');
+      const linked = s.billIds && s.billIds.length
+        ? `<span class="participant-linked ${s.billPassed ? 'is-passed' : 'is-rejected'}">${s.billPassed ? tr('对应法案通过', 'Linked Bill passed') : tr('对应法案被否决', 'Linked Bill rejected')}</span>`
+        : '';
+      const reason = s.reasonCode && reasonLabels[s.reasonCode] ? `<p class="participant-reason">${esc(reasonLabels[s.reasonCode])}</p>` : '';
+      return `<div class="participant-item is-${esc(s.outcome)}">
+        <div class="participant-item-head"><span class="participant-outcome">${esc(outcomeLabels[s.outcome] || s.outcome)}</span><strong>${esc(titleText)}</strong></div>
+        <p class="participant-meta">${pname(s.partyId)} · ${tr(`参政议政席位支持 ${s.supportingSeats || 0} / ${s.participantSeats || 0}`, `Participant-seat support ${s.supportingSeats || 0} / ${s.participantSeats || 0}`)}${joined ? tr(` · 联合署名 ${joined}`, ` · joint sponsors: ${joined}`) : ''}</p>
+        <p class="participant-reason">${esc(outcomeDetails[s.outcome] || '')}${linked ? ' ' + linked : ''}</p>${reason}
+      </div>`;
+    }).join('');
+    const responseLine = metrics.responseExpected > 0
+      ? tr(`政府回应 ${metrics.responded} / ${metrics.responseExpected}（${fmtNum(metrics.responseRate ?? 0, 1)}%）`, `Government responses ${metrics.responded} / ${metrics.responseExpected} (${fmtNum(metrics.responseRate ?? 0, 1)}%)`)
+      : '';
+    return `<section class="participant-card" aria-label="${tr('参政议政建议案', 'Participant advisory proposals')}">
+      <div class="participant-card-head"><div><span class="eyebrow">${tr('参政议政', 'PARTICIPANT TRACK')}</span><h3>${tr('参政议政建议案', 'Participant advisory proposals')}</h3></div></div>
+      <div class="participant-counts">
+        <span><b>${metrics.total || agenda.length}</b> ${tr('建议', 'suggestions')}</span>
+        <span><b>${metrics.adopted || 0}</b> ${tr('采纳', 'adopted')}</span>
+        <span><b>${metrics.merged || 0}</b> ${tr('并入', 'merged')}</span>
+        <span><b>${metrics.joint || 0}</b> ${tr('联合', 'joint')}</span>
+        <span><b>${metrics.refused || 0}</b> ${tr('拒绝', 'refused')}</span>
+        <span><b>${metrics.submitted || 0}</b> ${tr('待回应', 'pending')}</span>
+      </div>
+      ${responseLine ? `<p class="participant-response-rate">${esc(responseLine)}</p>` : ''}
+      <div class="participant-items">${rows}</div>
+      <p class="hint-text">${tr('参政党不再提普通党团法案：每院每届集中提出一宗参政议政建议案。建议案本身不计入法案通过率，也不触发不信任；只有政府采纳/并入或获得跨轨联合署名后，才进入正式法案。', 'Participant parties no longer introduce ordinary party Bills. Each chamber produces one collective advisory proposal per term. The advisory itself is not counted in the Bill pass rate and cannot trigger no-confidence; only adoption, merger, or cross-track joint sponsorship puts it into the formal legislative process.')}</p>
+    </section>`;
   }
 
   function budgetCardHtml(report) {
@@ -14765,6 +15147,11 @@ html[lang="en"] .node.district .node-title {
   function efficiencyCardHtml(report) {
     const eff = report.efficiency || (sim.legislativeEfficiency ? sim.legislativeEfficiency(ui.state, report.bills || []) : null);
     if (!eff) return '';
+    const en = ui.lang === 'en';
+    const tr = (zh, enText) => (en ? enText : zh);
+    const participantSeatsExcluded = Number(eff.participantSeatsExcluded) || 0;
+    const seatThresholdPerMillion = eff.seatThresholdPerMillion ?? 30;
+    const bloatFlagPct = eff.bloatFlagPct ?? 40;
     const noAgenda = eff.score == null;
     const scoreText = noAgenda ? '—' : fmtNum(eff.score, 1);
     const levelLabels = { smooth: '较顺畅', strained: '有摩擦', low: '低效', no_agenda: '暂无议程' };
@@ -14793,7 +15180,7 @@ html[lang="en"] .node.district .node-title {
       <section class="efficiency-card" data-level="${esc(eff.level)}" aria-label="议会执行效率">
         <div class="efficiency-head">
           <div class="efficiency-heading"><span class="eyebrow">议会执行效率</span><span class="efficiency-level ${esc(eff.level)}">${esc(level)}</span></div>
-          <span class="efficiency-formula">通过率 × (1 − 臃肿度)</span>
+          <span class="efficiency-formula">${tr('通过率 × (1 − 结构成本)', 'Passage rate × (1 − structural cost)')}</span>
         </div>
         <div class="efficiency-main">
           <div class="efficiency-score-box">
@@ -14813,14 +15200,16 @@ html[lang="en"] .node.district .node-title {
             </div>
           </div>
         </div>
-        <div class="efficiency-load"><span>${eff.authorities} 个立法机构</span><span>${eff.chambers} 个议院</span><span>${eff.totalSeats} 席</span><span>${fmtNum(eff.seatsPerMillion, 1)} 席 / 百万人</span></div>
+        <div class="efficiency-load"><span>${eff.authorities} 个立法机构</span><span>${eff.chambers} 个议院</span><span>${eff.totalSeats} 席</span>${participantSeatsExcluded ? `<span>${tr(`结构成本按 ${eff.structureSeats} 个正式席位`, `Structural cost on ${eff.structureSeats} formal seats`)}</span>` : ''}<span>${fmtNum(eff.seatsPerMillion, 1)} 席 / 百万人</span></div>
         <div class="efficiency-tags">${tags.join('')}</div>
+        ${participantSeatsExcluded ? `<p class="efficiency-dual-note">${tr(`双轨核算：追加的 ${participantSeatsExcluded} 个参政议政席位不计入“臃肿”结构成本；参政议政建议案本身也不写入法案通过率，只有被采纳/联合后成为正式法案才计入。`, `Dual-track accounting: the ${participantSeatsExcluded} added participant seats are excluded from structural bloat; advisory proposals do not enter the Bill pass-rate denominator unless they become formal Bills through adoption or joint sponsorship.`)}</p>` : ''}
         <p class="efficiency-diagnosis">${esc(diagnosis)}</p>
         <details class="efficiency-details" data-detail-key="efficiency-detail:${report.term}">
           <summary>这个分数怎么算？</summary>
           <div class="efficiency-detail-body">
             <p><strong>执行效率 = 本届法案通过率 × (1 − 结构成本)。</strong> 它是用来比较你搭的不同制度的诊断指标，不是对真实制度的测量或“评分”。</p>
-            <p>结构成本（百分点，最高 65）：每多 1 个立法机构 +6；每多 1 个议院 +4；总席位超过每百万人口 25 席的部分，每席 +0.5。当前 ${eff.authorities} 个立法机构、${eff.chambers} 个议院、${eff.totalSeats} 席、${fmtNum(eff.populationMillion, 2)} 百万人口、每百万 ${fmtNum(eff.seatsPerMillion, 1)} 席。</p>
+            <p>${tr(`结构成本（百分点，最高 65）：每多 1 个立法机构 +4；每多 1 个议院 +3；正式席位超过每百万人口 ${seatThresholdPerMillion} 席的部分，每席 +0.5；结构成本 ≥${bloatFlagPct} 才标出“制度臃肿”。当前 ${eff.authorities} 个立法机构、${eff.chambers} 个议院、${eff.totalSeats} 席、${fmtNum(eff.populationMillion, 2)} 百万人口、每百万 ${fmtNum(eff.seatsPerMillion, 1)} 席。`, `Structural cost (percentage points, max 65): each extra legislative authority adds 4; each extra chamber adds 3; each formal seat above ${seatThresholdPerMillion} seats per million people adds 0.5; the “Institutional bloat” badge needs structural cost ≥${bloatFlagPct}. Current: ${eff.authorities} legislative authorities, ${eff.chambers} chambers, ${eff.totalSeats} seats, ${fmtNum(eff.populationMillion, 2)} million people, ${fmtNum(eff.seatsPerMillion, 1)} seats per million.`)}</p>
+            ${participantSeatsExcluded ? `<p>${tr(`双轨核算：${eff.structureSeats} 个原设正式席位用于结构成本，${participantSeatsExcluded} 个参政议政席位不计入臃肿；参政议政建议案不是普通法案，不计入通过率。`, `Dual-track accounting: structural cost uses ${eff.structureSeats} original formal seats; ${participantSeatsExcluded} participant seats are excluded from bloat. Advisory proposals are not ordinary Bills and do not enter the pass-rate denominator.`)}</p>` : ''}
             <p>本届：${eff.proposed} 件提案，${eff.passed} 件成法，${eff.rejected} 件被否决；上院否决 ${eff.upperVetoes} 件，推翻尝试 ${eff.overrideAttempts} 次（失败 ${eff.overrideFailures} 次）。政党拉扯通过“通过率”进入分数；两院摩擦只作诊断标签，不重复扣分。</p>
             <p>没有提案时效率分记作“—”，不把“没有议程”误判为效率 0。</p>
           </div>
@@ -14851,7 +15240,7 @@ html[lang="en"] .node.district .node-title {
         <ul>${lines.join('')}</ul>
         <p>在本模型中，党团只在有明确方向、且立法会实际改变政策时提交法案。若所有有席党团都已达到自己的理想刻度，零提案就是稳定均衡，不代表时间流动卡死；事件仍在改变支持率，可能在下一次选举打破均衡。</p>
         <p>${ui.lang === 'en' ? 'A single-party monopoly is different: even after its platform is fully enacted, if the seat-weighted public preference still points another way on some issue, the sole party submits a public-response Bill in that direction and its members vote Yes. Zero proposals return only when neither party platforms nor weighted public preference point away from the status quo.' : '单一政党垄断不同：即使党的纲领已全部实现，只要按支持率加权的民意还在某个议题上指向另一方向，这个唯一政党就会提出一宗“民意回应法案”，其议员投赞成。只有政党的立场和加权民意都不再要求改变现状时，才会回到零提案均衡。'}</p>
-        <p>${ui.lang === 'en' ? 'Ordinary per-Bill and bloat penalties stop at 25 while trust is above 25. After two consecutive terms without a single Bill passed, Public Trust takes an additional percentage cut after the regular update: 40% in the second term and 55% from the third onward. One passed Bill resets the streak. At 0 trust the percentage penalty produces no further negative points, but the card still shows “trust already at floor”.' : '普通逐案与臃肿扣分在信任高于25时最低停在25；但连续两届没有任何法案通过后，民意信任会在常规变动之外再被扣一次：第2届额外扣40%，第3届起额外扣55%；只要某一届通过至少一宗法案，计数就清零。'}</p>
+        <p>${ui.lang === 'en' ? 'Zero proposals are not a legislative deadlock: they reset the zero-pass streak and trigger no percentage penalty. Only a term with formal Bills proposed but none passed counts. The 2nd effective zero-pass term cuts an additional 20% of trust and from the 3rd onward 30%; during an active deadlock trust is kept at a 15-point floor. If trust is below 25 and a Bill passes, it returns to at least 30.' : '零提案不是立法僵局：计数清零，不触发百分比惩罚；只有“有正式提案、但一宗也没通过”的议院才累计有效零通过。第2届额外扣20%，第3届起扣30%；僵局期间信任保留15分底。信任低于25时，只要某届有法案通过，会回补到至少30分。'}</p>
         <p class="zero-bills-hint">若想现在就看到议案：到「社会设定」把至少一个政党在议会权责议题上的立场调到不同于当前刻度，并确保议会已选出议员、勾选了权责议题。</p>
       </section>`;
   }
@@ -14936,6 +15325,7 @@ html[lang="en"] .node.district .node-title {
 
       ${budgetCardHtml(report)}
       ${governmentCardHtml(report)}
+      ${participantCardHtml(report)}
       ${judiciaryCardHtml(report)}
       ${shockCardHtml(report)}
       ${efficiencyCardHtml(report)}
