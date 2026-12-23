@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="宪法工坊：一台只观察、不干预的政治制度沙盒。搭出选区、议会与选举规则，让可暂停的时间流动；观察随机事件、逐法案回响与两院制立法。">
+  <title>宪法工坊 · 制度沙盒</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b94d35'/%3E%3Ctext x='32' y='45' font-size='40' text-anchor='middle' fill='%23fff7eb' font-family='SimSun,serif'%3E%E5%AE%AA%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true"><span data-i18n-skip data-icon-en="CW">宪</span></div>
+        <div class="brand-copy">
+          <h1>宪法工坊</h1>
+          <p>你写下规则，制度自己运行</p>
+        </div>
+      </div>
+
+      <div class="top-status" aria-live="polite">
+        <span class="status-eyebrow">正在观察</span>
+        <span class="status-title" id="statusTitle">河口共和国</span>
+        <span class="status-sep" aria-hidden="true"></span>
+        <span class="status-term" id="statusTerm">尚未推演</span>
+      </div>
+
+      <nav class="top-actions" aria-label="主要操作">
+        <button type="button" class="btn ghost" data-action="open-help" title="玩法与规则速查">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15.5H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H19"/><path d="M8.5 7.5h6M8.5 10.5h4"/></svg>
+          玩法
+        </button>
+        <button type="button" class="btn ghost" data-action="export-json" title="把当前制度导出为 JSON 文件">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M8 10l4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+          导出
+        </button>
+        <button type="button" class="btn ghost" data-action="import-json" title="导入一份制度 JSON">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14V3M8 7l4-4 4 4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+          导入
+        </button>
+        <span class="action-divider" aria-hidden="true"></span>
+        <button type="button" class="btn ghost" data-action="reset-run" id="resetRunBtn" title="清空选举、法律与民意变化，回到第 0 届">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6"/><path d="M5.5 15a7.5 7.5 0 1 0 1-7.5L4 10"/></svg>
+          重置
+        </button>
+        <button type="button" class="btn ghost auto-btn flow-btn" data-action="toggle-auto" id="autoBtn" aria-pressed="false" title="让时间持续流动；可随时暂停">
+          <svg class="icon flow-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5-10-6.5Z"/></svg>
+          <svg class="icon flow-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15M17 4.5v15"/></svg>
+          <span class="auto-label">让时间流动</span>
+        </button>
+        <button type="button" class="btn primary run-btn" data-action="run-term" id="runTermBtn" title="只推进一届（若时间正在流动，会先暂停）">
+          <span>推演一届</span>
+          <svg class="icon icon-solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5-10-6.5Z"/></svg>
+        </button>
+      </nav>
+    </header>
+
+    <main class="workspace">
+      <aside class="palette" id="palette" aria-label="制度积木盒">
+        <div class="palette-head">
+          <span class="eyebrow">积木盒</span>
+          <h2>搭出你的制度</h2>
+          <p>点击，或把积木拖进画布</p>
+          <button type="button" class="lang-toggle" id="langBtn" data-action="toggle-language" data-i18n-skip title="Switch to English">EN</button>
+        </div>
+
+        <button type="button" class="palette-block district-block" data-add="district" draggable="true" title="添加一个选区">
+          <span class="block-icon tile-district" aria-hidden="true" data-i18n-skip data-icon-en="D">区</span>
+          <span class="block-copy"><strong>选区</strong><small>人口与选票的源头</small></span>
+          <span class="block-plus" aria-hidden="true">＋</span>
+        </button>
+        <button type="button" class="palette-block council-block" data-add="council" draggable="true" title="添加一个单院议事机构">
+          <span class="block-icon tile-council" aria-hidden="true" data-i18n-skip data-icon-en="C">会</span>
+          <span class="block-copy"><strong>议事机构</strong><small>单院 · 可改为两院制</small></span>
+          <span class="block-plus" aria-hidden="true">＋</span>
+        </button>
+        <button type="button" class="palette-block national-block" data-add="national" draggable="true" title="添加国家议会：可选择一院制或两院制">
+          <span class="block-icon tile-national" aria-hidden="true" data-i18n-skip data-icon-en="P">国</span>
+          <span class="block-copy"><strong>国家议会</strong><small>一院制或两院制</small></span>
+          <span class="block-plus" aria-hidden="true">＋</span>
+        </button>
+        <button type="button" class="palette-block executive-block" data-add="executive" title="启用中央行政机关并打开政府面板">
+          <span class="block-icon tile-executive" aria-hidden="true" data-i18n-skip data-icon-en="E">行</span>
+          <span class="block-copy"><strong>中央行政机关</strong><small>组阁 · 施政 · 弹劾</small></span>
+          <span class="block-plus" aria-hidden="true">＋</span>
+        </button>
+
+        <div class="palette-divider"><span>实验预设</span></div>
+        <div class="template-list" id="templateList"></div>
+
+        <div class="palette-spacer"></div>
+        <div class="palette-tip">
+          <span class="tip-stamp">规则</span>
+          <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
+        </div>
+        <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
+        <p class="palette-footnote">原型 v0.13.3 · 人物、政党与地名均为虚构</p>
+      </aside>
+
+      <section class="stage" aria-label="制度画布">
+        <div class="canvas" id="canvas">
+          <div class="canvas-caption">
+            <span class="eyebrow">制度画布</span>
+            <span class="canvas-hint">顶部圆点是接口：从选区或下级议会，拖向你要选举的议会。</span>
+          </div>
+
+          <div class="validation-banner" id="validationBanner" role="status" hidden></div>
+
+          <div class="time-dock" id="timeDock" data-state="paused" aria-label="时间流动控制">
+            <div class="time-dock-main">
+              <button type="button" class="time-flow-btn" id="timeFlowBtn" data-action="toggle-auto" aria-label="让时间流动" title="让时间持续流动；可随时暂停">
+                <svg class="flow-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5-10-6.5Z"/></svg>
+                <svg class="flow-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15M17 4.5v15"/></svg>
+              </button>
+              <div class="time-readout">
+                <span class="time-eyebrow">时间流动</span>
+                <strong id="timeStatus">已暂停</strong>
+                <span class="time-countdown" id="timeCountdown">按播放，让制度自行运转</span>
+              </div>
+              <div class="time-speed" role="group" aria-label="时间流速">
+                <button type="button" data-action="set-speed" data-speed="1" class="is-active">1×</button>
+                <button type="button" data-action="set-speed" data-speed="2">2×</button>
+                <button type="button" data-action="set-speed" data-speed="4">4×</button>
+              </div>
+            </div>
+            <div class="time-dock-sub">
+              <label class="time-duration-field" for="timeDuration" title="1× 速度下每届议会时长（1–60 秒）">
+                <span>每届</span>
+                <input id="timeDuration" type="number" min="1" max="60" step="1" value="3" aria-label="每届议会时长（秒）">
+                <span>秒</span>
+              </label>
+              <button type="button" class="time-follow" id="timeFollowLatest" data-action="follow-latest" aria-pressed="true" title="自动跟随最新一届议会；点击可跳到最新并继续跟随">正在跟随最新</button>
+            </div>
+            <div class="time-progress" aria-hidden="true"><span id="timeProgressBar"></span></div>
+            <button type="button" class="time-latest" id="timeLatest" data-action="open-events" title="打开事件框">
+              <span class="time-latest-label">最新事件</span>
+              <span class="time-latest-text" id="timeLatestText">还没有事件</span>
+            </button>
+            <button type="button" class="time-new-report" id="timeNewReport" data-action="open-latest-report" hidden>
+              新一届报告已就绪 · 第 <span id="timeNewReportTerm"></span> 届 · 查看
+            </button>
+          </div>
+
+          <div class="world" id="world">
+            <svg class="edges" id="edgesSvg" aria-hidden="true"></svg>
+            <div class="edge-labels" id="edgeLabels"></div>
+            <div class="nodes-layer" id="nodesLayer"></div>
+          </div>
+
+          <div class="empty-state" id="emptyState" hidden>
+            <div class="empty-card">
+              <span class="empty-kicker">空白画布</span>
+              <h2>先放下一块积木</h2>
+              <p>从一块选区开始。给它名字、人口和政党支持率，再放一个议会，把选票接上去。</p>
+              <div class="empty-actions">
+                <button type="button" class="btn primary" data-add="district">＋ 添加选区</button>
+                <button type="button" class="btn ghost" data-add="council">＋ 添加议事机构</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="zoom-controls" aria-label="画布缩放">
+            <button type="button" data-action="zoom-out" title="缩小" aria-label="缩小">−</button>
+            <span id="zoomPercent">100%</span>
+            <button type="button" data-action="zoom-in" title="放大" aria-label="放大">＋</button>
+            <span class="zoom-divider" aria-hidden="true"></span>
+            <button type="button" class="fit-btn" data-action="fit-canvas" title="让所有积木回到可视范围">适应</button>
+          </div>
+
+          <div class="canvas-legend" aria-label="连线图例">
+            <span class="legend-title">选票向上</span>
+            <span><i class="legend-line direct"></i>直选</span>
+            <span><i class="legend-line indirect"></i>间接</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidepanel" aria-label="检查器与观察台">
+        <div class="side-tabs" role="tablist" aria-label="侧栏">
+          <button type="button" class="side-tab active" role="tab" aria-selected="true" data-tab="inspect">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></svg>
+            检查器
+          </button>
+          <button type="button" class="side-tab" role="tab" aria-selected="false" data-tab="society">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20c.5-3.5 3-5.5 7-5.5s6.5 2 7 5.5"/></svg>
+            社会设定
+          </button>
+          <button type="button" class="side-tab" role="tab" aria-selected="false" data-tab="observe">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V4M3 20h18"/><path d="M6 15l4-4 3 2 5-6"/></svg>
+            观察台
+          </button>
+          <button type="button" class="side-tab" role="tab" aria-selected="false" data-tab="executive">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M5 20V9h14v11M8 9V5h8v4M9 13h2M13 13h2M9 16h2M13 16h2"/></svg>
+            行政机关
+          </button>
+          <button type="button" class="side-tab" role="tab" aria-selected="false" data-tab="events">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16v12H4z"/><path d="m4.5 7 7.5 6 7.5-6"/></svg>
+            事件框
+          </button>
+        </div>
+        <div class="panel-scroll" id="panelScroll">
+          <div id="panel"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div id="modalRoot"></div>
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+
+  <script src="src/sim.js"></script>
+  <script src="src/presets.js"></script>
+  <script src="src/en-ui.js"></script>
+  <script src="src/i18n.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
