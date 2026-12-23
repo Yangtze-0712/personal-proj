@@ -6314,7 +6314,7 @@ html[lang="en"] .node.district .node-title {
           <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
         </div>
         <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
-        <p class="palette-footnote">原型 v0.13.3 · 人物、政党与地名均为虚构</p>
+        <p class="palette-footnote">原型 v0.13.4 · 人物、政党与地名均为虚构</p>
       </aside>
 
       <section class="stage" aria-label="制度画布">
@@ -12344,6 +12344,8 @@ html[lang="en"] .node.district .node-title {
 
   function overviewHtml() {
     const v = sim.validateState(ui.state);
+    const en = ui.lang === 'en';
+    const tr = (zh, enText) => (en ? enText : zh);
     const laws = totalLaws();
     const institutionCount = (ui.state.councils || []).filter((c) => !c.bicameralId).length
       + (ui.state.bicameralBodies || []).length;
@@ -12363,14 +12365,15 @@ html[lang="en"] .node.district .node-title {
         <li><strong>连选票：</strong>按住积木顶部的圆点，拖向上方的议会。选区连过去是直选；议会连过去是下级议员作选举人。</li>
         <li><strong>划权责：</strong>点开议会，勾选它可立法的议题。不同层级可以共享同一议题，但每个议会的法案只改自己辖区内的刻度。</li>
         <li><strong>推演、流动：</strong>点「推演一届」单步观察，或点「让时间流动」让它持续运行；画布右上角可随时暂停、继续、切换流速。每届看选举、法案、法案回响与选区随机事件。改规则会回到第 0 届。</li>
+        <li><strong>${tr('选配行政：', 'Optional executive:')}</strong>${tr('从左侧「中央行政机关」积木或侧栏「行政机关」页签进入。可设置总统制或议会制、选举方式、改选周期与内阁部门；政府每届自动组阁，可提政府法案和内阁预算，责任院否决可触发不信任案，总统制另有弹劾案。无党派礼仪性元首只在议会制且开启该选项时参选。', 'Open it from the Central Executive block on the left or the Executive tab. Set a presidential or parliamentary regime, elections, cycle and cabinet departments. Each term the government forms automatically, may introduce government Bills and an executive budget, and may face a no-confidence motion after a rejection; presidential systems also have impeachment. A nonpartisan ceremonial head of state can stand only in a parliamentary system with that option enabled.')}</li>
       </ol>
       ${validationBoxHtml(v)}
       <div class="info-panel">
-        <strong>本版支持一院制与两院制。</strong> 没有行政、司法、国家元首与地图。
-        「国家议会」积木可选择一院制或两院制（每制度最多一个）；一院制国家议会可直接在检查器里改为两院制。两院制时两院各自选举、共用一份权责清单：下院先议，上院审议，两院通过才成法（也可设下院 2/3 推翻）。
-        普通一院制议事机构也能在自己的检查器里改为地方两院制。每个议会或国家议会都能在自己的辖区与权责清单内立法；同一议题可以同时属于多个层级。
-        同一选区、同一议题由「社会设定」里的“重叠立法效力规则”结算：默认“后法修正现状”，也可改成“上级法优先”或“地方优先”。
-        右上角控制时间流动：可随时暂停、继续和调速。每届结束后，每个选区会随机发生地方事件；事件与该届通过的法案都会改变相关选区的政党支持率，记录在「事件框」里。
+        <strong>${tr('原型 v0.13.4 · 本版概览：', 'Prototype v0.13.4 · What this build includes:')}</strong>
+        ${tr('支持一院制与两院制的国家议会、地方议事机构与分级立法；可暂停和加速的时间流动、自定义每届时长、选区随机事件、逐法案民意回响；党派联盟与共同纲领、国家预算、民意信任、突发事件、利益交换与查禁政党。', 'A unicameral or bicameral National Parliament, local councils and multi-level legislation; pausable and accelerated time flow, a configurable term length, district random events and per-Bill public feedback; party alliances and common agendas, a national budget, public trust, political shocks, deal-making and party bans.')}
+        ${tr('「中央行政机关」为可选层：支持总统制或议会制、总统选举或礼仪性国家元首选举、内阁与部门、政府法案、内阁预算、不信任案、总统弹劾案、政府执政效率与独立的内阁满意度；议会制还可开启无党派礼仪性元首。', 'The Central Executive is an optional layer: presidential or parliamentary systems, presidential or ceremonial head-of-state elections, cabinets and departments, government Bills, an executive budget, no-confidence motions, presidential impeachment, and government efficiency with an independent cabinet-approval index. Parliamentary systems may also allow a nonpartisan ceremonial head of state.')}
+        ${tr('尚未实现：司法、地图、地方行政与地方元首。行政机关默认关闭；开启或修改规则会重置推演。', 'Not yet implemented: a judiciary, a map, local executives or local heads of state. The executive is off by default; enabling it or changing rules resets the simulation.')}
+        ${tr('右上角控制时间流动：可随时暂停、继续、调速，并可把 1× 下的每届时长设为 1–60 秒；「跟随最新」会把观察台、行政机关与检查器同步到最新届，回看旧届时则保持旧报告。', 'The top-right time controls let you pause, resume, change speed and set a term to 1–60 seconds at 1×. Following latest keeps Reports, the Executive tab and the Inspector on the newest term; reviewing an older term keeps that old report.')}
       </div>`;
   }
 
