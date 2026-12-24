@@ -6541,6 +6541,33 @@ html[lang="en"] .node.district .node-title {
   line-height: 1.55;
 }
 
+/* v0.21.0 司法范围、护栏覆盖与分级判决 */
+.judiciary-scope-line { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin:6px 0 3px; font-size:9px; color:#5e7482; }
+.judiciary-scope-tag { padding:2px 6px; border-radius:999px; background:#efe7d5; color:#775b32; font-weight:700; }
+.judiciary-level-breakdown { line-height:1.5; }
+.judiciary-coverage { margin:3px 0 6px; padding:4px 6px; border-radius:5px; background:#f5f2e9; color:#6b5a42; font-size:9px; line-height:1.55; }
+.judiciary-authority { color:#775b32 !important; }
+.judiciary-guardrail-used { margin:3px 0 2px; color:#5f7583; font-size:9px; line-height:1.55; }
+
+/* v0.22.0 司法独立层：任命、任期、法官表决 */
+.judiciary-appointment-grid { display:grid; grid-template-columns:1fr 0.8fr; gap:7px; margin-top:5px; }
+@media (max-width: 1280px) { .judiciary-appointment-grid { grid-template-columns:1fr; } }
+.judiciary-appointment-line { margin:4px 0 5px; color:#6b5a42; font-size:9px; line-height:1.55; }
+.judiciary-roster { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; margin:5px 0 7px; padding:6px 7px; border:1px solid #d8cbb5; border-radius:8px; background:#faf7ef; color:#5d5141; font-size:9px; }
+.judiciary-roster-title { font-weight:700; margin-right:3px; color:#705b3e; }
+.judge-seat { display:inline-flex; align-items:baseline; gap:2px; padding:1px 5px; border-radius:999px; background:#fffdf8; border:1px solid #e4d9c6; white-space:nowrap; }
+.judge-seat b { color:#8a6a3b; font-family:var(--num); font-size:8.5px; }
+.judiciary-votes { margin:4px 0 3px; padding:4px 6px; border-radius:6px; background:#f1f5f8; }
+.judiciary-vote-summary { margin:0 0 3px; color:#405d70; font-size:9.2px; font-weight:700; }
+.judge-votes { display:flex; flex-wrap:wrap; gap:3px 4px; }
+.judge-vote { display:inline-flex; align-items:baseline; gap:2px; padding:1px 4px; border-radius:999px; font-size:8px; line-height:1.45; border:1px solid #d6e0e7; background:#fff; color:#516777; white-space:nowrap; }
+.judge-vote b { font-family:var(--num); font-size:8px; }
+.judge-vote.is-strike { border-color:#e2b9a8; color:#8d4835; background:#fff6f1; }
+.judge-vote.is-uphold { border-color:#b9d5c4; color:#357056; background:#f3fbf5; }
+.judiciary-ruling.is-political-upheld { border-left-color:#bd9355; background:#fffaf0; }
+.judiciary-political-note { margin:4px 0 0; padding:4px 6px; border-left:3px solid #c39752; background:#fff4df; color:#7a5622; font-size:9px; line-height:1.55; }
+.judiciary-political-count { margin:4px 0 5px; padding:4px 6px; border-radius:6px; background:#fff1d8; color:#7c5620; font-size:9px; }
+
 </style>
 </head>
 <body>
@@ -6635,7 +6662,7 @@ html[lang="en"] .node.district .node-title {
           <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
         </div>
         <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
-        <p class="palette-footnote">原型 v0.20.0 · 人物、政党与地名均为虚构</p>
+        <p class="palette-footnote">原型 v0.22.0 · 人物、政党与地名均为虚构</p>
       </aside>
 
       <section class="stage" aria-label="制度画布">
@@ -7335,6 +7362,7 @@ html[lang="en"] .node.district .node-title {
       eventSeq: 0,
       history: []
     };
+    if (state.judiciary) state.judiciary.judges = [];
     initRuntime(state);
     return state;
   }
@@ -7389,9 +7417,14 @@ html[lang="en"] .node.district .node-title {
   /* ---------- v0.16 宪法法院：可选层 + 明文护栏的违宪审查 ---------- */
 
   const JUDICIARY_BENCH_SIZE = 7;
+  const JUDICIARY_APPOINTMENT_MODES = ['merit', 'executive', 'parliament'];
+  const JUDICIARY_MAX_TERM_TERMS = 12;
 
   function defaultJudiciaryConfig() {
-    return { enabled: false, courtName: '宪法法院', guardrails: [] };
+    return {
+      enabled: false, courtName: '宪法法院', guardrails: [], reviewScope: 'national',
+      appointmentMode: 'merit', judgeTermTerms: 0, judges: []
+    };
   }
 
   function getJudiciaryConfig(state) {
@@ -7406,6 +7439,11 @@ html[lang="en"] .node.district .node-title {
     if (typeof j.enabled !== 'boolean') j.enabled = false;
     if (typeof j.courtName !== 'string' || !j.courtName.trim()) j.courtName = '宪法法院';
     if (!Array.isArray(j.guardrails)) j.guardrails = [];
+    if (j.reviewScope !== 'all') j.reviewScope = 'national';
+    if (!JUDICIARY_APPOINTMENT_MODES.includes(j.appointmentMode)) j.appointmentMode = 'merit';
+    const term = Number(j.judgeTermTerms);
+    j.judgeTermTerms = Number.isInteger(term) ? Math.max(0, Math.min(JUDICIARY_MAX_TERM_TERMS, term)) : 0;
+    if (!Array.isArray(j.judges)) j.judges = [];
     for (const g of j.guardrails) {
       if (!g || typeof g !== 'object') continue;
       if (g.min === undefined) g.min = null;
@@ -7414,15 +7452,25 @@ html[lang="en"] .node.district .node-title {
   }
 
   /**
-   * 启用时给出可编辑的建议护栏；只对默认四个议题给出方向明确的建议。
-   * 玩家可以改写、清空或为任意议题设置自己的护栏。
+   * v0.21：14项默认议题都有可编辑的建议护栏。旧4项沿用v0.16的方向性护栏；
+   * 后10项使用 −1…+1 的宽界定，只拦把政策推到 −2/+2 极端的方向。
    */
   function suggestedJudiciaryGuardrails(state) {
     const defaults = {
       i_spend: { min: -1, max: null },
       i_reg: { min: null, max: 1 },
       i_local: { min: -1, max: null },
-      i_eco: { min: 0, max: null }
+      i_eco: { min: 0, max: null },
+      i_edu: { min: -1, max: 1 },
+      i_health: { min: -1, max: 1 },
+      i_welfare: { min: -1, max: 1 },
+      i_housing: { min: -1, max: 1 },
+      i_labor: { min: -1, max: 1 },
+      i_digital: { min: -1, max: 1 },
+      i_energy: { min: -1, max: 1 },
+      i_immigration: { min: -1, max: 1 },
+      i_defense: { min: -1, max: 1 },
+      i_science: { min: -1, max: 1 }
     };
     return (state.issues || []).filter((i) => defaults[i.id]).map((i) => ({
       issueId: i.id,
@@ -7431,12 +7479,76 @@ html[lang="en"] .node.district .node-title {
     }));
   }
 
+  /** 按当前任命制度给7个法官席位分配政治来源。merit 全部为无党派中立法官。 */
+  function judiciaryAppointmentPatrons(state) {
+    const j = getJudiciaryConfig(state);
+    const neutral = Array.from({ length: JUDICIARY_BENCH_SIZE }, () => null);
+    if (!j || j.appointmentMode === 'merit') return neutral;
+    const np = nationalParliamentOf(state);
+    const chamber = np?.primaryChamber || null;
+    const seats = chamber ? (state.runtime?.elections?.[chamber.id]?.partySeats || {}) : {};
+    const order = (state.parties || []).map((p) => p.id);
+    if (j.appointmentMode === 'executive') {
+      let head = state.runtime?.government?.headPartyId || state.runtime?.presidentPartyId || null;
+      if (!head) {
+        let bestSeats = -1;
+        for (const id of order) {
+          const n = Number(seats[id]) || 0;
+          if (n > bestSeats) { head = id; bestSeats = n; }
+        }
+      }
+      return Array.from({ length: JUDICIARY_BENCH_SIZE }, () => head || null);
+    }
+    if (j.appointmentMode === 'parliament') {
+      const votes = {};
+      for (const id of order) votes[id] = Number(seats[id]) || 0;
+      const allocation = dhondt(votes, JUDICIARY_BENCH_SIZE, order);
+      const patrons = [];
+      for (const id of order) {
+        for (let i = 0; i < (allocation[id] || 0); i++) patrons.push(id);
+      }
+      while (patrons.length < JUDICIARY_BENCH_SIZE) patrons.push(null);
+      return patrons.slice(0, JUDICIARY_BENCH_SIZE);
+    }
+    return neutral;
+  }
+
+  /**
+   * 在每届选举/组阁之后确定当届7名法官。默认 merit + 0（终身）保持v0.16–v0.21的中立一致。
+   * judgeTermTerms > 0 时，从 appointedTerm 起满N届全体改任；换届后由当时的任命主体重新选择。
+   */
+  function ensureJudiciaryJustices(state, term) {
+    const j = getJudiciaryConfig(state);
+    if (!j) return [];
+    const currentTerm = Number.isFinite(Number(term)) ? Number(term) : (Number(state.runtime?.term) || 0);
+    const existing = Array.isArray(j.judges) ? j.judges : [];
+    const valid = existing.length === JUDICIARY_BENCH_SIZE && existing.every((x) => x
+      && Number.isInteger(x.seat) && x.seat >= 1 && x.seat <= JUDICIARY_BENCH_SIZE);
+    const limit = Math.max(0, Math.min(JUDICIARY_MAX_TERM_TERMS, Math.floor(Number(j.judgeTermTerms) || 0)));
+    if (valid) {
+      if (limit > 0) {
+        const appointed = existing.map((x) => Number(x.appointedTerm));
+        const expired = appointed.some((x) => !Number.isFinite(x) || currentTerm - x >= limit);
+        if (!expired) return existing;
+      } else {
+        return existing;
+      }
+    }
+    const patrons = judiciaryAppointmentPatrons(state);
+    j.judges = Array.from({ length: JUDICIARY_BENCH_SIZE }, (_, i) => ({
+      seat: i + 1,
+      patronPartyId: patrons[i] || null,
+      appointedTerm: currentTerm
+    }));
+    return j.judges;
+  }
+
   /**
    * 审查一宗已经由议会通过、尚未生效的全国性法律。
    * 只看法律是否会“把某个选区向护栏外再推进一步”：已经处于违宪状态时，
    * 向护栏回撤的法律不会因为旧状态而被撤销；法律只审其实际有效结果。
    */
-  function reviewBillConstitutionality(st, issueId, before, after, scope) {
+  function reviewBillConstitutionality(st, issueId, before, after, scope, authority = null, caseInfo = null) {
     const j = getJudiciaryConfig(st);
     if (!j) return null;
     const issue = getIssue(st, issueId);
@@ -7474,11 +7586,41 @@ html[lang="en"] .node.district .node-title {
       }
     }
     const violations = Array.from(grouped.values());
+    const neutralRoster = Array.from({ length: JUDICIARY_BENCH_SIZE }, (_, i) => ({
+      seat: i + 1, patronPartyId: null, appointedTerm: Number(st.runtime?.term) || 0
+    }));
+    const roster = (Array.isArray(j.judges) && j.judges.length === JUDICIARY_BENCH_SIZE) ? j.judges : neutralRoster;
+    const allies = new Set();
+    if (caseInfo?.sponsorId) allies.add(caseInfo.sponsorId);
+    for (const id of caseInfo?.coalitionMemberIds || []) allies.add(id);
+    if (caseInfo?.governmentBill) {
+      for (const id of st.runtime?.government?.cabinetMemberIds || []) allies.add(id);
+    }
+    const breached = violations.length > 0;
+    const justiceVotes = roster.map((judge) => {
+      const aligned = !!(judge.patronPartyId && allies.has(judge.patronPartyId));
+      return {
+        seat: judge.seat,
+        patronPartyId: judge.patronPartyId || null,
+        alignedWithBill: aligned,
+        vote: breached && !aligned ? 'strike_down' : 'uphold'
+      };
+    });
+    const strikeVotes = justiceVotes.filter((v) => v.vote === 'strike_down').length;
+    const requiredVotes = Math.floor(JUDICIARY_BENCH_SIZE / 2) + 1;
+    const outcome = breached ? (strikeVotes >= requiredVotes ? 'struck_down' : 'upheld') : 'upheld';
     return {
       term: st.runtime.term,
       courtName: j.courtName || '宪法法院',
       benchSize: JUDICIARY_BENCH_SIZE,
-      outcome: violations.length ? 'struck_down' : 'upheld',
+      issueId,
+      authorityId: authority?.id || null,
+      authorityName: authority?.name || null,
+      authorityLevel: authority?.level === 'local' ? 'local' : 'national',
+      outcome,
+      guardrailBreach: breached,
+      votes: { strikeDown: strikeVotes, uphold: JUDICIARY_BENCH_SIZE - strikeVotes, required: requiredVotes },
+      justices: justiceVotes,
       applicableGuardrails: applicable.length,
       guardrails: clone(applicable),
       violations
@@ -9115,7 +9257,19 @@ html[lang="en"] .node.district .node-title {
         changes: []
       };
       if (parliamentPassed) {
-        const review = reviewBillConstitutionality(st, proposal.issueId, before, plan.after, scope);
+        const judicial = getJudiciaryConfig(st);
+        const reviewEnabled = !!judicial && (council.national === true || judicial.reviewScope === 'all');
+        const review = reviewEnabled
+          ? reviewBillConstitutionality(st, proposal.issueId, before, plan.after, scope, {
+            id: council.id,
+            name: council.name,
+            level: council.national === true ? 'national' : 'local'
+          }, {
+            sponsorId: proposal.partyId,
+            governmentBill: bill.governmentBill === true,
+            coalitionMemberIds: proposal.coalitionMemberIds || []
+          })
+          : null;
         if (review) {
           bill.judicialReview = Object.assign({
             billId: bill.id,
@@ -9527,8 +9681,18 @@ html[lang="en"] .node.district .node-title {
       if (finalVote) {
         bill.parliamentPassed = true;
         let struckDown = false;
-        if (body.kind === 'national') {
-          const review = reviewBillConstitutionality(st, proposal.issueId, finalVote.before, finalVote.plan.after, scope);
+        const judicial = getJudiciaryConfig(st);
+        const reviewEnabled = !!judicial && (body.kind === 'national' || judicial.reviewScope === 'all');
+        if (reviewEnabled) {
+          const review = reviewBillConstitutionality(st, proposal.issueId, finalVote.before, finalVote.plan.after, scope, {
+            id: body.id,
+            name: body.name,
+            level: body.kind === 'national' ? 'national' : 'local'
+          }, {
+            sponsorId: proposal.partyId,
+            governmentBill: bill.governmentBill === true,
+            coalitionMemberIds: proposal.coalitionMemberIds || []
+          });
           if (review) {
             bill.judicialReview = Object.assign({
               billId: bill.id,
@@ -10097,20 +10261,46 @@ html[lang="en"] .node.district .node-title {
   function summarizeJudiciaryReview(state, bills) {
     const j = getJudiciaryConfig(state);
     if (!j) return null;
-    const rulings = (bills || []).filter((b) => b.judicialReview).map((b) => Object.assign({
-      billId: b.id,
-      billTitle: b.title,
-      governmentBill: b.governmentBill === true
-    }, clone(b.judicialReview)));
+    const rulings = (bills || []).filter((b) => b.judicialReview).map((b) => {
+      const ruling = Object.assign({
+        billId: b.id,
+        billTitle: b.title,
+        governmentBill: b.governmentBill === true
+      }, clone(b.judicialReview));
+      ruling.authorityId = ruling.authorityId || b.councilId || null;
+      ruling.authorityName = ruling.authorityName || b.councilName || null;
+      ruling.authorityLevel = ruling.authorityLevel === 'local' ? 'local' : 'national';
+      return ruling;
+    });
     const struckDown = rulings.filter((r) => r.outcome === 'struck_down').length;
+    const stats = (list) => ({
+      reviewed: list.length,
+      upheld: list.filter((r) => r.outcome !== 'struck_down').length,
+      struckDown: list.filter((r) => r.outcome === 'struck_down').length
+    });
+    const national = stats(rulings.filter((r) => r.authorityLevel === 'national'));
+    const local = stats(rulings.filter((r) => r.authorityLevel === 'local'));
+    const guarded = new Set((j.guardrails || []).filter((g) => g && (
+      (g.min !== null && g.min !== undefined && g.min !== '')
+      || (g.max !== null && g.max !== undefined && g.max !== '')
+    )).map((g) => g.issueId));
     return {
       enabled: true,
       courtName: j.courtName || '宪法法院',
       benchSize: JUDICIARY_BENCH_SIZE,
+      reviewScope: j.reviewScope === 'all' ? 'all' : 'national',
+      appointmentMode: j.appointmentMode || 'merit',
+      judgeTermTerms: Number(j.judgeTermTerms) || 0,
+      judges: clone(j.judges || []),
       guardrails: clone(j.guardrails || []),
+      unguardedIssueIds: (state.issues || []).filter((i) => !guarded.has(i.id)).map((i) => i.id),
       reviewed: rulings.length,
       upheld: rulings.length - struckDown,
       struckDown,
+      guardrailBreaches: rulings.filter((r) => (r.violations || []).length > 0).length,
+      politicalUpheld: rulings.filter((r) => r.outcome === 'upheld' && (r.violations || []).length > 0).length,
+      national,
+      local,
       rulings
     };
   }
@@ -10952,6 +11142,7 @@ html[lang="en"] .node.district .node-title {
     const coalitionStartEvents = resolveCoalitionFractures(st, term, previousReport);
     st.runtime.elections = runElections(st);
     const executiveTermInfo = prepareExecutiveForTerm(st, term);
+    ensureJudiciaryJustices(st, term);
     const satisfactionBefore = roundTo(Math.max(0, 100 * (1 - policyDistance(st) / 4)), 1);
     const shock = generateTermShock(st, term);
     st.runtime.currentShock = shock;
@@ -12531,10 +12722,16 @@ html[lang="en"] .node.district .node-title {
     const review = latest?.judiciary || null;
     const courtName = en ? localizeText(j.courtName || '宪法法院') : (j.courtName || '宪法法院');
     const termLabel = latest ? tr(`第 ${latest.term} 届审查`, `Term ${latest.term} review`) : tr('尚未运行一届', 'No term yet');
+    const appointmentMode = ['merit', 'executive', 'parliament'].includes(j.appointmentMode) ? j.appointmentMode : 'merit';
+    const nodeBenchLabel = appointmentMode === 'merit'
+      ? `${sim.JUDICIARY_BENCH_SIZE} ${tr('名中立专业法官', 'neutral professional judges')}`
+      : appointmentMode === 'executive'
+        ? `${sim.JUDICIARY_BENCH_SIZE} ${tr('名法官 · 行政任命', 'judges · executive appointments')}`
+        : `${sim.JUDICIARY_BENCH_SIZE} ${tr('名法官 · 议会分任', 'judges · parliament apportioned')}`;
     return `<article class="node judiciary-node" data-type="judiciary" data-id="central-judiciary" style="left:${ui.judiciaryNodePos.x}px;top:${ui.judiciaryNodePos.y}px" title="${tr('拖拽移动 · 点击打开司法机关工作台', 'Drag to move · click to open the judiciary workbench')}">
       <div class="node-top"><span class="node-kind">${tr('司法权', 'JUDICIAL')}</span><span class="node-top-right">${tr('司法机关', 'JUDICIARY')}</span></div>
       <h3 class="node-title">${esc(courtName)}</h3>
-      <div class="judiciary-node-meta">${sim.JUDICIARY_BENCH_SIZE} ${tr('名中立专业法官', 'neutral professional judges')} · ${tr('违宪审查', 'Constitutional review')}</div>
+      <div class="judiciary-node-meta">${nodeBenchLabel} · ${tr('违宪审查', 'Constitutional review')}</div>
       <div class="judiciary-node-metrics"><span>${tr('本届送审', 'Reviewed')} <b>${review ? review.reviewed : '—'}</b></span><span>${tr('违宪撤销', 'Struck down')} <b>${review ? review.struckDown : '—'}</b></span></div>
       <div class="node-foot"><span>${termLabel}</span><span class="judiciary-node-open">${tr('点击打开', 'Open')} →</span></div>
     </article>`;
@@ -13584,8 +13781,10 @@ html[lang="en"] .node.district .node-title {
       </ol>
       ${validationBoxHtml(v)}
       <div class="info-panel">
-        <strong>${tr('原型 v0.20.0 · 本版概览：', 'Prototype v0.20.0 · What this build includes:')}</strong>
+        <strong>${tr('原型 v0.22.0 · 本版概览：', 'Prototype v0.22.0 · What this build includes:')}</strong>
         ${tr('支持一院制与两院制的国家议会、地方议事机构与分级立法；可暂停和加速的时间流动、自定义每届时长、选区随机事件、逐法案民意回响；党派联盟与共同纲领、国家预算、民意信任、突发事件、利益交换与查禁政党。', 'A unicameral or bicameral National Parliament, local councils and multi-level legislation; pausable and accelerated time flow, a configurable term length, district random events and per-Bill public feedback; party alliances and common agendas, a national budget, public trust, political shocks, deal-making and party bans.')}
+        ${tr('v0.22.0 司法独立层：法官产生方式可选“司法委员会选任 · 专业中立”（默认）、“行政首脑任命”（7席倾向政府首脑的政党）或“议会按席位比例分任”（按全国下院/唯一议院席位用 D’Hondt）；法官任期可设0=终身或1–12届，满期全体改任。政治任命法官遇到其任命党派、政府或联盟盟友推动的越线法案时投“维持”，否则越线案投撤销；7名法官至少4票多数决定。判决记录逐席法官的任命来源与表决，并单列“护栏越线但被司法多数维持”的法案。', 'v0.22.0 judicial-independence layer: judges may be chosen by a neutral judicial council (default), appointed by the executive head (all seven seats lean toward the governing head party), or apportioned by parliament from national lower/only-chamber seats using D’Hondt apportionment. Tenure is life (0) or 1–12 terms, with all seven seats reappointed at term expiry. A politically appointed judge votes to uphold when a guardrail-breaching Bill is backed by their patron party, the government, or a coalition ally; otherwise they vote to strike. A majority of at least four of seven decides. Rulings record each seat’s patron and vote, and separately flag guardrail-breaching Bills upheld by a judicial majority.')}
+        ${tr('v0.21.0 司法完整化：14项默认议题都有可编辑的建议护栏（原仅4项）；司法审查范围可选“仅全国法律”（默认，并修正原先把地方议会法律也送审的口径）或“全国+地方”，切换会重置推演。判决卡按全国/地方分级统计，逐宗显示审查机关、实际适用的护栏以及尚未设护栏的议题；地方议院（含两院制地方机关）在“全国+地方”下也受同一宪法护栏审查并可被撤销。', 'v0.21.0 judicial completeness: all 14 default issues now have editable suggested guardrails (previously four). The judicial review scope can be “National laws only” (default; this also corrects the earlier implementation that sent local-council Bills to the Court despite the documented national-only rule) or “National + local council laws”; changing scope resets the simulation. The rulings card reports national and local totals separately, lists the authority and the actually applied guardrail(s) for each ruling, and names issues without an active guardrail. Local legislatures (including local bicameral bodies) are reviewed under the same constitutional guardrails and may be struck down when the national-plus-local scope is selected.')}
         ${tr('v0.20.0 重标定制度结构成本：每多一个立法机构 +4（原6）、每多一个议院 +3（原4）、正式席位超过每百万人口 30 席起征（原25）；结构成本 ≥40 才标出“制度臃肿”（原30）。4.4 席/百万的四个立法机构/四个议院小型多级制度，结构成本从旧口径30降到21，不再被贴“制度臃肿”；其席位密度也低于30席的起征点。', 'v0.20.0 recalibrates the structural cost of institutions: +4 per extra legislative authority (was 6), +3 per extra chamber (was 4), and the formal-seat density threshold rises from 25 to 30 seats per million. The “Institutional bloat” badge now needs structural cost ≥40 (was 30). A small four-authority, four-chamber system at 4.4 seats per million falls from 30 to 21 under the old cost weights and is no longer labelled bloated; its seat density is also below the 30-seat threshold.')}
         ${tr('v0.19.0 重做民意信任的长期僵局规则：只有“有正式提案但一宗也没通过”才算有效零通过，0提案不算僵局、计数清零且不扣百分比；第2届额外扣20%，第3届起扣30%，僵局期间有15分信任底；信任低于25时只要某届有法案通过，破局回补到至少30分。', 'v0.19.0 rebalances Public Trust during long deadlocks: only a term with formal Bills proposed but none passed counts as an effective zero-pass term. A zero-proposal term is not a deadlock: it resets the streak and takes no percentage cut. The 2nd effective zero-pass term deducts an additional 20%, and from the 3rd onward 30%, with a 15-point trust floor during an active deadlock. If trust is below 25 and a Bill passes, it returns to at least 30.')}
         ${tr('还可开启双轨议席并成立参政党：原设席位作为执政议席，仅可执政党竞争；按比例追加参政议政席位，仅参政党竞争。参政党可对正式法案表决，但不能加入联盟、组阁或担任元首。v0.18.0 起，参政党不再提普通党团法案：每院每届集中提出一宗参政议政建议案，政府回应采纳、并入或拒绝；获跨轨联合署名或并入同方向正式法案后才进入普通表决。参政议政建议案不计入法案通过率，追加的参政议政席位不计入结构成本。', 'Dual-track seats can also be enabled once a participant party exists: original seats become governing seats contested only by governing-eligible parties, while extra participant seats are added for participant parties only. Participant parties may vote on formal Bills, but cannot join alliances, govern or hold the head-of-state office. As of v0.18.0 they no longer introduce ordinary party Bills: each chamber collectively produces one participant advisory proposal per term, and the government responds by adopting, merging or refusing it. It enters the ordinary vote only if it receives cross-track joint sponsorship or is merged into a same-direction formal Bill. Advisory proposals are excluded from the Bill pass rate, and added participant seats are excluded from structural cost.')}
@@ -14112,17 +14311,38 @@ html[lang="en"] .node.district .node-title {
   function judiciarySettingsHtml(en) {
     const tr = (zh, enText) => (en ? enText : zh);
     const j = ensureJudiciaryConfig();
+    const reviewScope = j.reviewScope === 'all' ? 'all' : 'national';
+    const appointmentMode = ['merit', 'executive', 'parliament'].includes(j.appointmentMode) ? j.appointmentMode : 'merit';
+    const judgeTermTerms = Math.max(0, Math.min(12, Math.floor(Number(j.judgeTermTerms) || 0)));
     return `<div class="judiciary-settings">
       <label class="judiciary-enabled-line"><input id="f-judiciary-enabled" type="checkbox" data-scope="judiciary" data-field="enabled"${j.enabled === true ? ' checked' : ''}> <span>${tr('启用宪法法院', 'Enable the Constitutional Court')}</span><small>${tr('关闭只暂停司法审查，不删除护栏。', 'Turning it off pauses review but keeps the guardrails.')}</small></label>
       <label class="field-label">${tr('法院名称', 'Court name')}
         <input id="f-judiciary-name" type="text" class="input" maxlength="24" data-scope="judiciary" data-field="courtName" value="${esc(j.courtName || '宪法法院')}">
       </label>
+      <label class="field-label">${tr('司法审查范围', 'Review scope')}
+        <select id="f-judiciary-scope" class="input" data-scope="judiciary" data-field="reviewScope">
+          <option value="national"${reviewScope === 'national' ? ' selected' : ''}>${tr('仅全国法律（默认）', 'National laws only (default)')}</option>
+          <option value="all"${reviewScope === 'all' ? ' selected' : ''}>${tr('全国法律 + 地方议会法律', 'National + local council laws')}</option>
+        </select>
+      </label>
+      <div class="judiciary-appointment-grid">
+        <label class="field-label">${tr('法官产生方式', 'How judges are chosen')}
+          <select id="f-judiciary-appointment" class="input" data-scope="judiciary" data-field="appointmentMode">
+            <option value="merit"${appointmentMode === 'merit' ? ' selected' : ''}>${tr('司法委员会选任 · 专业中立（默认）', 'Judicial council · merit and neutral (default)')}</option>
+            <option value="executive"${appointmentMode === 'executive' ? ' selected' : ''}>${tr('行政首脑任命', 'Appointed by the executive head')}</option>
+            <option value="parliament"${appointmentMode === 'parliament' ? ' selected' : ''}>${tr('议会按席位比例分任', 'Apportioned by parliament seat share')}</option>
+          </select>
+        </label>
+        <label class="field-label">${tr('法官任期（届，0=终身）', 'Judicial term (terms, 0 = life)')}
+          <input id="f-judiciary-term" class="input" type="number" min="0" max="12" step="1" data-scope="judiciary" data-field="judgeTermTerms" value="${judgeTermTerms}">
+        </label>
+      </div>
       <div class="section-head"><h3>${tr('宪法护栏', 'Constitutional guardrails')} <span class="count-pill">${(j.guardrails || []).filter((g) => g && (g.min !== null && g.min !== undefined && g.min !== '' || g.max !== null && g.max !== undefined && g.max !== '')).length}</span></h3>
         <button type="button" class="btn small subtle" data-action="suggest-judiciary-guardrails">${tr('恢复建议护栏', 'Restore suggested guardrails')}</button>
       </div>
       <p class="panel-sub">${tr('设一个最低线、最高线，或两者都设；留空表示该方向不限。宪法法院只检查法律生效后的有效政策会不会越过这些线，不评判政策本身是否明智。护栏是 −2 到 +2 的整数。', 'Set a minimum, a maximum, or both; leave a field blank for no limit. The Court only checks whether a law’s resulting effective policy crosses these lines, not whether the policy is wise. Guardrails are integers from −2 to +2.')}</p>
       <div class="guardrail-list">${ui.state.issues.map((issue) => guardrailRowHtml(issue, j, en)).join('')}</div>
-      <p class="hint-text">${tr('本版是明文护栏的中立审查：7名法官的法院不按党派投票，也没有个别法官任命/法理倾向模拟。国家议会通过的法律自动送审；被裁定违宪的法律不生效、不改政策刻度、不产生民意回响，也不触发不信任案。', 'This first version applies explicit guardrails neutrally: the seven-member bench does not vote by party, and individual judicial appointments or philosophies are not simulated. National Bills passed by parliament are reviewed automatically; a law struck down does not take effect, change policy, produce public feedback, or trigger a no-confidence motion.')}</p>
+      <p class="hint-text">${tr('v0.22司法独立层：司法委员会选任的法官专业中立；行政首脑任命时7席倾向其执政党；议会分任按全国下院/唯一议院席位用 D’Hondt 分配7席。政治任命法官若遇到其任命党派（或政府/联盟盟友）推动的法案越过护栏，会投“维持”票；其余越线案件投撤销票。判决按7人中至少4人多数。任期0=终身；填N（1–12）后每满N届全体改任。改任命方式/任期会重置推演。仅全国法律（默认）时只审全国；选“全国 + 地方”后地方普通议会与地方两院制机关也按同一套护栏审查。', 'v0.22 judicial-independence layer: judicial-council judges are neutral; executive-head appointment gives all seven seats a governing-party patron; parliamentary appointment apportions seven seats across the national lower/only chamber by D’Hondt. A politically appointed judge votes to uphold when a Bill pushed by their patron’s party (or a governing/coalition ally) crosses a guardrail; otherwise they vote to strike. A decision needs at least four of seven votes. A term of 0 means life tenure; N (1–12) reappoints all seven after every N terms. Changing the appointment mode or term resets the simulation. “National laws only” (default) reviews national Bills; “National + local” also reviews local councils and local bicameral bodies under the same guardrails.')}</p>
     </div>`;
   }
 
@@ -14131,8 +14351,12 @@ html[lang="en"] .node.district .node-title {
     const tr = (zh, enText) => (en ? enText : zh);
     const j = ui.state.judiciary;
     const enabled = !!(j && j.enabled === true);
+    const reviewScope = j?.reviewScope === 'all' ? 'all' : 'national';
+    const scopeShort = reviewScope === 'all' ? tr('全国 + 地方', 'National + local') : tr('仅全国', 'National only');
     const intro = `<h2 class="panel-heading">${tr('司法机关', 'The judiciary')}</h2>
-      <p class="panel-sub">${tr('宪法法院在每届国家议会通过法律之后、法律生效之前审查：它是否越过了宪法护栏。法院只撤销违宪的法律，不改写法律，也不评价政策是否妥当。', 'After each national Bill passes parliament but before it takes effect, the Constitutional Court asks whether the law crosses a constitutional guardrail. It can void an unconstitutional law but cannot rewrite it or decide whether the policy is wise.')}</p>`;
+      <p class="panel-sub">${reviewScope === 'all'
+        ? tr('宪法法院在每届全国或地方议会通过法律之后、法律生效之前审查：它是否越过了宪法护栏。法院只撤销违宪的法律，不改写法律，也不评价政策是否妥当。', 'After each national or local-council Bill passes parliament but before it takes effect, the Constitutional Court asks whether the law crosses a constitutional guardrail. It can void an unconstitutional law but cannot rewrite it or decide whether the policy is wise.')
+        : tr('宪法法院在每届国家议会通过法律之后、法律生效之前审查：它是否越过了宪法护栏。法院只撤销违宪的法律，不改写法律，也不评价政策是否妥当。', 'After each national Bill passes parliament but before it takes effect, the Constitutional Court asks whether the law crosses a constitutional guardrail. It can void an unconstitutional law but cannot rewrite it or decide whether the policy is wise.')}</p>`;
     if (!enabled) {
       return `${intro}
         <div class="judiciary-empty"><strong>${tr('宪法法院尚未启用', 'The Constitutional Court is not enabled')}</strong>
@@ -14143,8 +14367,21 @@ html[lang="en"] .node.district .node-title {
     const latest = history[history.length - 1] || null;
     const latestLabel = latest ? tr(`最新报告：第 ${latest.term} 届`, `Latest report: term ${latest.term}`) : tr('尚未运行', 'No term yet');
     const guardrailCount = (j.guardrails || []).filter((g) => g && (g.min !== null && g.min !== undefined && g.min !== '' || g.max !== null && g.max !== undefined && g.max !== '')).length;
+    const appointmentMode = ['merit', 'executive', 'parliament'].includes(j.appointmentMode) ? j.appointmentMode : 'merit';
+    const appointmentShort = appointmentMode === 'merit' ? tr('司法委员会选任 · 中立', 'Judicial council · neutral') : appointmentMode === 'executive' ? tr('行政首脑任命', 'Executive-head appointment') : tr('议会按席位比例分任', 'Parliament seat apportionment');
+    const judgeTermTerms = Math.max(0, Math.min(12, Math.floor(Number(j.judgeTermTerms) || 0)));
+    const termText = judgeTermTerms === 0 ? tr('终身', 'life') : tr(`${judgeTermTerms} 届`, `${judgeTermTerms} terms`);
+    const roster = Array.isArray(j.judges) && j.judges.length === sim.JUDICIARY_BENCH_SIZE ? j.judges : [];
+    const rosterHtml = roster.length
+      ? `<div class="judiciary-roster"><span class="judiciary-roster-title">${tr('法官议席与任命来源', 'Judicial seats and appointing patrons')}</span>${roster.map((x) => {
+        const p = x.patronPartyId ? partyById(x.patronPartyId) : null;
+        const patron = p ? (en ? localizeText(p.name) : p.name) : tr('中立（无党派）', 'Neutral (nonpartisan)');
+        return `<span class="judge-seat"><b>#${x.seat}</b> ${esc(patron)}</span>`;
+      }).join('')}</div>`
+      : `<p class="hint-text">${tr('法官将在下一届选举/组阁后任命（任命方式与任期决定法官构成）。', 'Judges are appointed after the next election/government formation; the selection rule and tenure determine the composition.')}</p>`;
     return `${intro}
-      <p class="executive-summary-strip">${latestLabel} · ${tr('法院', 'Court')}：${esc(en ? localizeText(j.courtName || '宪法法院') : (j.courtName || '宪法法院'))} · ${sim.JUDICIARY_BENCH_SIZE} ${tr('名中立法官', 'neutral judges')} · ${tr('护栏', 'guardrails')} ${guardrailCount}</p>
+      <p class="executive-summary-strip">${latestLabel} · ${tr('法院', 'Court')}：${esc(en ? localizeText(j.courtName || '宪法法院') : (j.courtName || '宪法法院'))} · ${sim.JUDICIARY_BENCH_SIZE} ${appointmentMode === 'merit' ? tr('名中立法官', 'neutral judges') : tr('名法官', 'judges')} · ${tr('产生', 'selection')} ${esc(appointmentShort)} · ${tr('任期', 'tenure')} ${esc(termText)} · ${tr('护栏', 'guardrails')} ${guardrailCount} · ${tr('范围', 'scope')} ${esc(scopeShort)}</p>
+      ${rosterHtml}
       ${latest && latest.judiciary ? judiciaryCardHtml(latest) : `<div class="judiciary-empty"><strong>${tr('司法机关已启用，尚未运行一届', 'The judiciary is enabled; no term has run yet')}</strong><p>${tr('运行一届后，这里会出现宪法法院的判决摘要。', 'Run a term to see the Constitutional Court’s rulings here.')}</p></div>`}
       <div class="section-head"><h3>${tr('司法规则设置', 'Judicial rules')}</h3></div>
       ${judiciarySettingsHtml(en)}`;
@@ -14156,10 +14393,49 @@ html[lang="en"] .node.district .node-title {
     const en = ui.lang === 'en';
     const tr = (zh, enText) => (en ? enText : zh);
     const issueName = (name) => (en ? localizeText(name) : name);
+    const stateIssues = ui.state.issues || [];
+    const partyLabel = (id) => {
+      if (!id) return tr('无党派', 'Nonpartisan');
+      const p = partyById(id);
+      return p ? (en ? localizeText(p.name) : p.name) : id;
+    };
+    const labelForIssue = (id, fallbackName) => {
+      const raw = fallbackName || stateIssues.find((i) => i.id === id)?.name || id;
+      return issueName(raw);
+    };
+    const active = (g) => g && (
+      (g.min !== null && g.min !== undefined && g.min !== '')
+      || (g.max !== null && g.max !== undefined && g.max !== '')
+    );
+    const reviewScope = j.reviewScope === 'all' ? 'all' : 'national';
+    const appointmentMode = ['merit', 'executive', 'parliament'].includes(j.appointmentMode) ? j.appointmentMode : 'merit';
+    const judgeTermTerms = Math.max(0, Math.min(12, Math.floor(Number(j.judgeTermTerms) || 0)));
+    const appointmentText = appointmentMode === 'merit'
+      ? tr('司法委员会选任 · 中立', 'Judicial council · neutral')
+      : appointmentMode === 'executive'
+        ? tr('行政首脑任命', 'Executive-head appointment')
+        : tr('议会按席位比例分任', 'Parliament seat apportionment');
+    const termText = judgeTermTerms === 0 ? tr('终身', 'life tenure') : tr(`${judgeTermTerms} 届任期`, `${judgeTermTerms}-term tenure`);
+    const national = j.national || { reviewed: j.reviewed || 0, upheld: j.upheld || 0, struckDown: j.struckDown || 0 };
+    const local = j.local || { reviewed: 0, upheld: 0, struckDown: 0 };
+    const guardrailText = (r) => {
+      const gs = (r.guardrails || []).filter(active);
+      if (!gs.length) return tr('本议题没有有效护栏', 'No active guardrail on this issue');
+      return gs.map((g) => {
+        const name = labelForIssue(g.issueId, r.issueName);
+        const hasMin = g.min !== null && g.min !== undefined && g.min !== '';
+        const hasMax = g.max !== null && g.max !== undefined && g.max !== '';
+        if (hasMin && hasMax) return `${name} ${g.min}…${g.max}`;
+        if (hasMin) return tr(`${name} 不得低于 ${g.min}`, `${name} must not fall below ${g.min}`);
+        return tr(`${name} 不得高于 ${g.max}`, `${name} must not rise above ${g.max}`);
+      }).join(tr('、', ', '));
+    };
     const rulings = j.rulings || [];
     const rows = rulings.map((r) => {
       const struck = r.outcome === 'struck_down';
-      const details = struck
+      const violated = (r.violations || []).length > 0;
+      const politicalUpheld = !struck && violated;
+      const violationsHtml = violated
         ? (r.violations || []).map((v) => {
           const bound = v.side === 'min'
             ? tr(`不得低于 ${v.limit}`, `must not fall below ${v.limit}`)
@@ -14167,25 +14443,71 @@ html[lang="en"] .node.district .node-title {
           const districts = (v.districts || []).map((d) => `${esc(en ? localizeText(d.districtName) : d.districtName)} ${d.before}→${d.after}`).join('、');
           return `<div class="judiciary-violation"><b>${esc(issueName(v.issueName))} ${esc(bound)}</b><span>${districts}</span></div>`;
         }).join('')
+        : '';
+      const details = violated
+        ? `${violationsHtml}${politicalUpheld ? `<p class="judiciary-political-note">${tr('护栏审查发现越线，但多数法官由与该法案结盟的政治主体任命，投下维持票，法律仍然生效。', 'The guardrail check found a breach, but a majority of judges appointed by political actors allied with this Bill voted to uphold it. The law takes effect.')}</p>` : ''}`
         : `<p class="judiciary-ok-note">${r.applicableGuardrails ? tr(`符合 ${r.applicableGuardrails} 条适用护栏。`, `Within ${r.applicableGuardrails} applicable guardrail${r.applicableGuardrails === 1 ? '' : 's'}.`) : tr('本议题没有适用的护栏，按合宪处理。', 'No guardrail applies to this issue; the law is upheld.')}</p>`;
-      return `<div class="judiciary-ruling ${struck ? 'is-struck' : 'is-upheld'}">
-        <div class="judiciary-ruling-head"><span class="judiciary-outcome">${struck ? tr('违宪 · 撤销', 'Unconstitutional · struck down') : tr('合宪', 'Upheld')}</span>${r.governmentBill ? `<small>${tr('政府法案', 'Government Bill')}</small>` : ''}</div>
+      const level = r.authorityLevel === 'local' ? tr('地方', 'Local') : r.authorityLevel === 'national' ? tr('全国', 'National') : '';
+      const authorityName = r.authorityName ? (en ? localizeText(r.authorityName) : r.authorityName) : '';
+      const authority = level ? `${level}${authorityName ? ` · ${authorityName}` : ''}` : '';
+      const votes = r.votes || null;
+      const justiceVotes = r.justices || [];
+      const voteSummary = votes
+        ? tr(`法官表决：撤销 ${votes.strikeDown} · 维持 ${votes.uphold}（${votes.required} 票为多数）`, `Judicial vote: strike ${votes.strikeDown} · uphold ${votes.uphold} (majority ${votes.required})`)
+        : '';
+      const justiceChips = justiceVotes.map((v) => `<span class="judge-vote ${v.vote === 'strike_down' ? 'is-strike' : 'is-uphold'}"><b>#${v.seat}</b> ${esc(partyLabel(v.patronPartyId))} · ${v.vote === 'strike_down' ? tr('撤销', 'Strike') : tr('维持', 'Uphold')}</span>`).join('');
+      const votesHtml = votes
+        ? `<div class="judiciary-votes"><p class="judiciary-vote-summary">${esc(voteSummary)}</p>${justiceVotes.length ? `<div class="judge-votes">${justiceChips}</div>` : ''}</div>`
+        : '';
+      const outcomeLabel = struck ? tr('违宪 · 撤销', 'Unconstitutional · struck down') : politicalUpheld ? tr('护栏越线 · 司法维持', 'Guardrail breach · upheld') : tr('合宪', 'Upheld');
+      const rulingClass = struck ? 'is-struck' : politicalUpheld ? 'is-upheld is-political-upheld' : 'is-upheld';
+      return `<div class="judiciary-ruling ${rulingClass}">
+        <div class="judiciary-ruling-head"><span class="judiciary-outcome">${outcomeLabel}</span>${r.governmentBill ? `<small>${tr('政府法案', 'Government Bill')}</small>` : ''}${authority ? `<small class="judiciary-authority">${esc(authority)}</small>` : ''}</div>
         <strong>${esc(en ? localizeText(r.billTitle) : r.billTitle)}</strong>
+        <p class="judiciary-guardrail-used">${esc(tr(`适用护栏：${guardrailText(r)}`, `Guardrails applied: ${guardrailText(r)}`))}</p>
+        ${votesHtml}
         ${details}
       </div>`;
     }).join('');
+    const unguardedIds = Array.isArray(j.unguardedIssueIds)
+      ? j.unguardedIssueIds
+      : stateIssues.filter((i) => !(j.guardrails || []).some((g) => g && g.issueId === i.id && active(g))).map((i) => i.id);
+    const unguardedNames = unguardedIds.map((id) => labelForIssue(id)).join(tr('、', ', '));
+    const coverage = unguardedIds.length
+      ? tr(`尚未设护栏的议题（${unguardedIds.length}）：${unguardedNames}。这些议题的法律按合宪处理。`, `Unguarded issues (${unguardedIds.length}): ${unguardedNames}. Laws on these issues are upheld.`)
+      : tr(`全部 ${stateIssues.length} 项议题都设有有效护栏。`, `All ${stateIssues.length} issues have an active guardrail.`);
+    const scopeLabel = reviewScope === 'all'
+      ? tr('审查范围：全国 + 地方', 'Scope: national + local')
+      : tr('审查范围：仅全国法律', 'Scope: national laws only');
+    const levelBreakdown = tr(
+      `全国 ${national.reviewed} 宗（合宪 ${national.upheld} · 撤销 ${national.struckDown}） · 地方 ${local.reviewed} 宗（合宪 ${local.upheld} · 撤销 ${local.struckDown}）`,
+      `National: ${national.reviewed} (upheld ${national.upheld}, struck ${national.struckDown}) · Local: ${local.reviewed} (upheld ${local.upheld}, struck ${local.struckDown})`
+    );
+    const emptyText = reviewScope === 'all'
+      ? tr('本届没有送审的全国或地方议会法律（可能没有法案通过）。', 'No national or local-council law was sent for review this term (perhaps no Bill passed).')
+      : tr('本届没有送审的全国性法律（可能尚未通过任何全国法律）。', 'No national law was sent for review this term (perhaps no national law passed).');
+    const footerText = reviewScope === 'all'
+      ? tr('每宗已通过的全国或地方议会法律自动送审，判决分别记录全国/地方。被裁定违宪的法案不生效，不改变政策，不触发不信任案。', 'Every passed national or local-council Bill is reviewed automatically; rulings record national/local level separately. A law struck down does not take effect, does not change policy, and does not trigger a no-confidence motion.')
+      : tr('每宗已通过的全国法律自动送审；地方议会法律不在本次审查范围。被裁定违宪的法案不生效，不改变政策，不触发不信任案。', 'Every passed national Bill is reviewed automatically; local-council Bills are outside this review scope. A law struck down does not take effect, does not change policy, and does not trigger a no-confidence motion.');
+    const politicalNote = j.politicalUpheld
+      ? `<p class="judiciary-political-count">${esc(tr(`护栏越线 ${j.guardrailBreaches || 0} 宗，其中 ${j.politicalUpheld} 宗被法官多数维持（未撤销）。`, `Guardrail breaches: ${j.guardrailBreaches || 0}; ${j.politicalUpheld} upheld by a judicial majority (not struck down).`))}</p>`
+      : '';
     return `<section class="judiciary-card" aria-label="${tr('宪法法院判决', 'Constitutional Court rulings')}">
       <div class="judiciary-card-head">
         <div><span class="eyebrow">${tr('宪法法院', 'CONSTITUTIONAL COURT')}</span><h3>${esc(en ? localizeText(j.courtName || '宪法法院') : (j.courtName || '宪法法院'))}</h3></div>
-        <span class="judiciary-bench">${j.benchSize || sim.JUDICIARY_BENCH_SIZE} ${tr('名中立法官', 'neutral judges')}</span>
+        <span class="judiciary-bench">${j.benchSize || sim.JUDICIARY_BENCH_SIZE} ${appointmentMode === 'merit' ? tr('名中立法官', 'neutral judges') : tr('名法官', 'judges')}</span>
       </div>
       <div class="judiciary-stats">
-        <div><strong>${j.reviewed || 0}</strong><span>${tr('送审法律', 'laws reviewed')}</span></div>
+        <div><strong>${j.reviewed || 0}</strong><span>${reviewScope === 'all' ? tr('送审法律（合计）', 'laws reviewed (total)') : tr('送审法律', 'laws reviewed')}</span></div>
         <div><strong>${j.upheld || 0}</strong><span>${tr('合宪', 'upheld')}</span></div>
         <div class="${j.struckDown ? 'is-struck' : ''}"><strong>${j.struckDown || 0}</strong><span>${tr('违宪撤销', 'struck down')}</span></div>
       </div>
-      <div class="judiciary-rulings">${rows || `<p class="judiciary-ok-note">${tr('本届没有送审的全国性法律（可能尚未通过任何国家法律）。', 'No national law was sent for review this term (perhaps no national law passed).')}</p>`}</div>
-      <p class="hint-text">${tr('每宗已通过的国家法律自动送审。被裁定违宪的法案不生效，不改变政策，不触发不信任案。', 'Every passed national Bill is reviewed automatically. A law struck down does not take effect, does not change policy, and does not trigger a no-confidence motion.')}</p>
+      <p class="judiciary-appointment-line">${esc(tr(`法官构成：${appointmentText} · ${termText}`, `Bench composition: ${appointmentText} · ${termText}`))}${appointmentMode !== 'merit' && (j.judges || []).length ? ` · ${esc(tr('任命来源：', 'patrons: '))}${(j.judges || []).map((x) => partyLabel(x.patronPartyId)).join(tr('、', ', '))}` : ''}</p>
+      <div class="judiciary-scope-line"><span class="judiciary-scope-tag">${esc(scopeLabel)}</span><span class="judiciary-level-breakdown">${esc(levelBreakdown)}</span></div>
+      <p class="judiciary-coverage">${esc(coverage)}</p>
+      ${politicalNote}
+      <div class="judiciary-rulings">${rows || `<p class="judiciary-ok-note">${esc(emptyText)}</p>`}</div>
+      <p class="hint-text">${esc(footerText)}</p>
     </section>`;
   }
 
@@ -15706,6 +16028,31 @@ html[lang="en"] .node.district .node-title {
       return;
     }
     if (j.enabled !== true) return;
+    if (field === 'reviewScope') {
+      const nextScope = el.value === 'all' ? 'all' : 'national';
+      if ((j.reviewScope === 'all' ? 'all' : 'national') === nextScope) return;
+      j.reviewScope = nextScope;
+      afterSemanticChange();
+      toast(tr(`司法审查范围已改为：${nextScope === 'all' ? '全国法律 + 地方议会法律' : '仅全国法律'}。推演已重置。`, `Judicial review scope changed to: ${nextScope === 'all' ? 'national + local council laws' : 'national laws only'}. The simulation was reset.`), 'info');
+      return;
+    }
+    if (field === 'appointmentMode') {
+      const nextMode = ['merit', 'executive', 'parliament'].includes(el.value) ? el.value : 'merit';
+      if ((['merit', 'executive', 'parliament'].includes(j.appointmentMode) ? j.appointmentMode : 'merit') === nextMode) return;
+      j.appointmentMode = nextMode;
+      afterSemanticChange();
+      toast(tr(`法官产生方式已改为：${nextMode === 'merit' ? '司法委员会选任（中立）' : nextMode === 'executive' ? '行政首脑任命' : '议会按席位比例分任'}。推演已重置，法官将在下届选举/组阁后任命。`, `Judge selection changed to: ${nextMode === 'merit' ? 'judicial council (neutral)' : nextMode === 'executive' ? 'executive-head appointment' : 'parliament seat apportionment'}. The simulation was reset; judges will be appointed after the next election/government formation.`), 'info');
+      return;
+    }
+    if (field === 'judgeTermTerms') {
+      const raw = Math.floor(Number(el.value));
+      const nextTerm = Number.isFinite(raw) ? Math.max(0, Math.min(12, raw)) : 0;
+      if ((Number(j.judgeTermTerms) || 0) === nextTerm) return;
+      j.judgeTermTerms = nextTerm;
+      afterSemanticChange();
+      toast(tr(`法官任期已改为${nextTerm === 0 ? '终身' : `每 ${nextTerm} 届全体改任`}。推演已重置。`, `Judicial term changed to ${nextTerm === 0 ? 'life tenure' : `all seven seats reappointed every ${nextTerm} term${nextTerm === 1 ? '' : 's'}`}. The simulation was reset.`), 'info');
+      return;
+    }
     if (field === 'courtName') {
       j.courtName = (el.value.trim() || '宪法法院').slice(0, 24);
       ui.templateId = null;
