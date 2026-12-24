@@ -6662,7 +6662,7 @@ html[lang="en"] .node.district .node-title {
           <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
         </div>
         <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
-        <p class="palette-footnote">原型 v0.22.0 · 人物、政党与地名均为虚构</p>
+        <p class="palette-footnote">原型 v0.24.0 · 人物、政党与地名均为虚构</p>
       </aside>
 
       <section class="stage" aria-label="制度画布">
@@ -6879,6 +6879,9 @@ html[lang="en"] .node.district .node-title {
   const BUDGET_FAILURE_SPENDING_MULTIPLIER = 0.9;
   const COALITION_DISTANCE_THRESHOLD = 1;
   const COALITION_FRACTURE_THRESHOLD = 10;
+  // v0.23：党派越多，普通法案上的交叉投票越多；在4党基线之外，每多一席在院政党
+  // 给联盟多6点制度缓冲，避免高度碎片化议会里所有联盟一届就到10而集体碎裂。
+  const COALITION_FRAGMENTATION_BUFFER = 20;
   // 现实政治的财政类突发事件会改变本届预算收入；与普通法案的临时立场偏移同一个 shock。
   const SHOCK_BUDGET_FACTORS = {
     recession: 0.9,
@@ -7255,6 +7258,50 @@ html[lang="en"] .node.district .node-title {
     return out;
   }
 
+  /**
+   * v0.24：把指定议题加入所有已有立法权责清单（普通一院制议会；两院制写机关的共同权责）。
+   * 返回实际新增了该议题的机关数；已存在不重复加入。
+   */
+  function enrollIssuesInLegislatures(state, issueIds) {
+    const ids = Array.from(new Set((Array.isArray(issueIds) ? issueIds : [issueIds]).filter(Boolean)));
+    if (!ids.length) return 0;
+    let touched = 0;
+    for (const c of state.councils || []) {
+      if (c.bicameralId) continue; // 两院权责在 bicameralBodies[].issues 上统一管理
+      const before = new Set(c.issues || []);
+      const added = ids.filter((id) => !before.has(id));
+      if (!added.length) continue;
+      c.issues = [...(c.issues || []), ...added];
+      touched += 1;
+    }
+    for (const b of state.bicameralBodies || []) {
+      const before = new Set(b.issues || []);
+      const added = ids.filter((id) => !before.has(id));
+      if (!added.length) continue;
+      b.issues = [...(b.issues || []), ...added];
+      touched += 1;
+    }
+    return touched;
+  }
+
+  /**
+   * v0.24 旧蓝图修复：v0.17–v0.23 的议题库只把新议题加到 state.issues 和各党 pos，
+   * 不会加入已存在议会/两院制机关的权责，导致“新议题有部门、有立场但永不提案”。
+   * 一次性把“在所有议会/机关权责里都完全没有出现”的孤儿议题补进全部现有机关。
+   * 只补全无机关承接的；若议题至少在一个机关权责里，则可能是玩家刻意限权，不自动改动。
+   * 用 meta.issueRemitMigration 标记一次性，防止玩家刻意在所有机关移除某议题后被反复补回。
+   */
+  function migrateOrphanIssueRemits(state) {
+    if (Number(state.meta?.issueRemitMigration) >= ISSUE_REMIT_MIGRATION_VERSION) return [];
+    const authorities = legislativeAuthorities(state);
+    const referenced = new Set();
+    for (const a of authorities) for (const id of a.issues || []) referenced.add(id);
+    const orphans = (state.issues || []).filter((i) => !referenced.has(i.id)).map((i) => i.id);
+    if (orphans.length && authorities.length) enrollIssuesInLegislatures(state, orphans);
+    state.meta.issueRemitMigration = ISSUE_REMIT_MIGRATION_VERSION;
+    return orphans;
+  }
+
   function initRuntime(state) {
     if (!state.meta || typeof state.meta !== 'object') state.meta = {};
     if (!EFFECT_RULES[state.meta.effectRule]) state.meta.effectRule = 'later';
@@ -7273,6 +7320,7 @@ html[lang="en"] .node.district .node-title {
     if (!state.runtime || typeof state.runtime !== 'object') state.runtime = {};
     normalizeExecutiveConfig(state);
     normalizeJudiciaryConfig(state);
+    migrateOrphanIssueRemits(state);
     const rt = state.runtime;
     // 初始社会快照：记录推演开始前的政党支持率。
     // 推演中的“民意回响”只改 district.support；任何重置都会从这里还原，
@@ -7419,6 +7467,7 @@ html[lang="en"] .node.district .node-title {
   const JUDICIARY_BENCH_SIZE = 7;
   const JUDICIARY_APPOINTMENT_MODES = ['merit', 'executive', 'parliament'];
   const JUDICIARY_MAX_TERM_TERMS = 12;
+  const ISSUE_REMIT_MIGRATION_VERSION = 1;
 
   function defaultJudiciaryConfig() {
     return {
@@ -9066,6 +9115,9 @@ html[lang="en"] .node.district .node-title {
         partyId: gov.headPartyId, issueId, direction, score,
         issueName: issue.name, label: direction > 0 ? issue.high : issue.low,
         governmentBill: true,
+        // v0.23：开启联盟协商时，执政联盟是有纪律的执政党团；内阁法案按联盟
+        // 共同责任由全体入阁政党投赞成（不加入内阁的政党不受此约束）。
+        coalitionMemberIds: st.meta?.coalitionAgendaEnabled === true ? (gov.cabinetMemberIds || []).slice() : [],
         governmentDepartmentId: dept.id,
         governmentDepartmentName: dept.name,
         governmentName: gov.name
@@ -9131,6 +9183,8 @@ html[lang="en"] .node.district .node-title {
       for (const extra of governmentAgendaProposals(st, council.issues || [], scope, ranks, council.id)) {
         const existing = proposals.find((p) => p.issueId === extra.issueId && p.direction === extra.direction);
         if (existing) {
+          existing.coalitionIds = Array.from(new Set([...(existing.coalitionIds || []), ...(extra.coalitionIds || [])]));
+          existing.coalitionMemberIds = Array.from(new Set([...(existing.coalitionMemberIds || []), ...(extra.coalitionMemberIds || [])]));
           existing.governmentBill = true;
           existing.governmentDepartmentId = extra.governmentDepartmentId;
           existing.governmentDepartmentName = extra.governmentDepartmentName;
@@ -9367,6 +9421,8 @@ html[lang="en"] .node.district .node-title {
       for (const extra of governmentAgendaProposals(st, issueIds || [], scope, ranks, authorityId)) {
         const existing = proposals.find((p) => p.issueId === extra.issueId && p.direction === extra.direction);
         if (existing) {
+          existing.coalitionIds = Array.from(new Set([...(existing.coalitionIds || []), ...(extra.coalitionIds || [])]));
+          existing.coalitionMemberIds = Array.from(new Set([...(existing.coalitionMemberIds || []), ...(extra.coalitionMemberIds || [])]));
           existing.governmentBill = true;
           existing.governmentDepartmentId = extra.governmentDepartmentId;
           existing.governmentDepartmentName = extra.governmentDepartmentName;
@@ -10439,6 +10495,12 @@ html[lang="en"] .node.district .node-title {
     return sum / issues.length;
   }
 
+  /** 联盟韧性阈值：4党及以下沿用10；每多一个可执政政党加20点碎片化缓冲。 */
+  function coalitionFractureLimit(state) {
+    const eligibleParties = (state.parties || []).filter((p) => partyCanGovern(state, p)).length;
+    return COALITION_FRACTURE_THRESHOLD + Math.max(0, eligibleParties - 4) * COALITION_FRAGMENTATION_BUFFER;
+  }
+
   /**
    * 以政党在所有议题上的平均立场距离 ≤1 为“主张相近”，
    * 用“所有成员两两都接近”的紧凑分组自动形成多党联盟（不再按连通分量桥接），
@@ -10453,6 +10515,7 @@ html[lang="en"] .node.district .node-title {
     const order = new Map(parties.map((p, i) => [p.id, i]));
     const blocks = state.runtime?.coalitionBlocks || {};
     const currentTerm = Number(state.runtime?.term) || 0;
+    const majoritySeats = Number(totalSeats) > 0 ? Math.floor(Number(totalSeats) / 2) + 1 : null;
     const pairKey = (a, b) => [a, b].sort().join('|');
     const isBlockedPair = (a, b) => currentTerm > 0 && Number(blocks[pairKey(a, b)] || 0) >= currentTerm;
     // v0.11.1：避免“大帐篷”。不再用只靠中间党桥接的连通分量，
@@ -10474,7 +10537,9 @@ html[lang="en"] .node.district .node-title {
         for (let j = i + 1; j < members.length; j++) {
           const a = parties.find((x) => x.id === members[i]);
           const b = parties.find((x) => x.id === members[j]);
-          if (!a || !b || partyPlatformDistance(state, a, b) > COALITION_DISTANCE_THRESHOLD + 1e-9 || isBlockedPair(a.id, b.id)) {
+          // 在任联盟有续任优先权：即使它后来为凑多数而纳入过较远的伙伴，也不因“不再紧凑”被静默拆掉；
+          // 它只会在张力达到阈值时经过 resolveCoalitionFractures 明确瓦解。新组联盟仍须两两≤阈值。
+          if (!a || !b || isBlockedPair(a.id, b.id)) {
             valid = false;
             break;
           }
@@ -10502,6 +10567,40 @@ html[lang="en"] .node.district .node-title {
         }
       }
       if (members.length >= 2) groups.push(members);
+    }
+    // v0.23：紧凑分组只是组阁的起点。若没有任何紧凑联盟过半，就从最大紧凑联盟出发，
+    // 逐次纳入与当前成员平均立场最近、未被禁配的党，直到过半或没有可谈的伙伴。
+    // 已经过半的紧凑联盟（默认河口25/41）不改变；无法过半时仍是少数政府，
+    // 但会明确显示为“未达多数”，而不是把最小集团冒充多数执政联盟。
+    const groupSeats = (ids) => ids.reduce((sum, id) => sum + (Number(seatMap?.[id]) || 0), 0);
+    const seatedGoverningParties = parties.filter((p) => (Number(seatMap?.[p.id]) || 0) > 0).length;
+    if (seatedGoverningParties >= 5 && majoritySeats != null && parties.length && !groups.some((ids) => groupSeats(ids) >= majoritySeats)) {
+      const base = groups.slice().sort((a, b) => (groupSeats(b) - groupSeats(a)) || (order.get(a[0]) - order.get(b[0])))[0] || null;
+      const expanded = base ? base.slice() : (seatOrdered[0] ? [seatOrdered[0].id] : []);
+      while (groupSeats(expanded) < majoritySeats) {
+        let best = null;
+        let bestDistance = Infinity;
+        let bestSeats = -1;
+        for (const candidate of seatOrdered) {
+          if (expanded.includes(candidate.id)) continue;
+          if (expanded.some((id) => isBlockedPair(id, candidate.id))) continue;
+          let distance = 0;
+          for (const id of expanded) distance += partyPlatformDistance(state, candidate, parties.find((x) => x.id === id));
+          distance /= Math.max(1, expanded.length);
+          const seats = Number(seatMap?.[candidate.id]) || 0;
+          if (distance < bestDistance - 1e-9 || (Math.abs(distance - bestDistance) <= 1e-9 && seats > bestSeats)) {
+            best = candidate; bestDistance = distance; bestSeats = seats;
+          }
+        }
+        if (!best) break;
+        expanded.push(best.id);
+      }
+      if (expanded.length > (base ? base.length : 0)) {
+        const added = new Set(expanded.filter((id) => !(base || []).includes(id)));
+        const remaining = groups.filter((ids) => ids !== base && !ids.some((id) => added.has(id)));
+        groups.length = 0;
+        groups.push(expanded, ...remaining);
+      }
     }
     const list = [];
     for (const members of groups) {
@@ -10531,7 +10630,7 @@ html[lang="en"] .node.district .node-title {
         commonPositions, majorityThreshold,
         isMajority: majorityThreshold != null && seats >= majorityThreshold,
         strain: Number(state.runtime?.coalitionStrain?.[members.slice().sort().join('|')]) || 0,
-        fractureThreshold: COALITION_FRACTURE_THRESHOLD
+        fractureThreshold: coalitionFractureLimit(state)
       });
     }
     list.sort((a, b) => order.get(a.memberIds[0]) - order.get(b.memberIds[0]));
@@ -10555,7 +10654,8 @@ html[lang="en"] .node.district .node-title {
     for (const c of prev) {
       const key = coalitionSignature(c.memberIds || []);
       const strain = Number(c.strain ?? st.runtime.coalitionStrain?.[key] ?? 0) || 0;
-      if (strain >= COALITION_FRACTURE_THRESHOLD && (c.memberIds || []).length >= 2) {
+      const fractureLimit = Number(c.fractureThreshold) || coalitionFractureLimit(st);
+      if (strain >= fractureLimit && (c.memberIds || []).length >= 2) {
         const ids = c.memberIds.slice();
         for (let i = 0; i < ids.length; i++) {
           for (let j = i + 1; j < ids.length; j++) {
@@ -10564,7 +10664,7 @@ html[lang="en"] .node.district .node-title {
           }
         }
         if (st.runtime.coalitionStrain) delete st.runtime.coalitionStrain[key];
-        events.push({ type: 'fractured', memberIds: ids, strain, threshold: COALITION_FRACTURE_THRESHOLD, term });
+        events.push({ type: 'fractured', memberIds: ids, strain, threshold: fractureLimit, term });
       }
     }
     for (const key of Object.keys(blocks)) {
@@ -10576,6 +10676,7 @@ html[lang="en"] .node.district .node-title {
   /** 每届结束累计联盟内部实际投票分裂的张力；达到阈值的联盟将在下一届开始前瓦解。 */
   function evaluateCoalitionStrain(st, coalitions, bills) {
     const next = {};
+    const fractureLimit = coalitionFractureLimit(st);
     for (const c of coalitions) {
       const key = coalitionSignature(c.memberIds);
       const previous = Number(st.runtime.coalitionStrain?.[key]) || 0;
@@ -10595,8 +10696,8 @@ html[lang="en"] .node.district .node-title {
       }
       const strain = previous + pressure;
       c.strain = strain;
-      c.fractureThreshold = COALITION_FRACTURE_THRESHOLD;
-      c.fracturePending = strain >= COALITION_FRACTURE_THRESHOLD;
+      c.fractureThreshold = Number(c.fractureThreshold) || fractureLimit;
+      c.fracturePending = strain >= c.fractureThreshold;
       next[key] = strain;
     }
     st.runtime.coalitionStrain = next;
@@ -11394,6 +11495,8 @@ html[lang="en"] .node.district .node-title {
     runTerm,
     nationalParliamentOf,
     formPartyCoalitions,
+    enrollIssuesInLegislatures,
+    migrateOrphanIssueRemits,
     partyPlatformDistance,
     budgetRevenueOf,
     legislativeEfficiency,
@@ -13732,7 +13835,7 @@ html[lang="en"] .node.district .node-title {
           </summary>
           <div class="alliance-detail-body">
             <p class="alliance-seat-line">${tr('席位：', 'Seats: ')}${seatBits} · ${tr('联盟领袖/党鞭：', 'Leader / whip: ')}${nameOf(c.leaderId)}</p>
-            <p class="alliance-strain-note">${tr('联盟不是永久婚姻：成员在一宗法案上分别投赞成与反对、或联盟成员被党鞭压下自然异议，都会累积张力。张力达到阈值后，下届开始前联盟会瓦解，旧成员短期不能彼此重组，但可与其他党另组新盟。', 'Alliances are not permanent: strain rises when members vote on opposite sides of a Bill, or when a member is whipped against a dissenting natural vote on a coalition agreement. At the threshold the alliance breaks before the next term; its old members cannot immediately re-form with each other, but may realign with other parties.')}</p>
+            <p class="alliance-strain-note">${tr('联盟不是永久婚姻：成员在一宗法案上分别投赞成与反对、或联盟成员被党鞭压下自然异议，都会累积张力。张力阈值随碎片化调整：4个及以下可执政政党为10，每多1个可执政政党+20（例如8党阈值90、7党70）；默认河口仍是10。张力达到阈值后，下届开始前联盟会瓦解，旧成员短期不能彼此重组，但可与其他党另组新盟。', 'Alliances are not permanent: strain rises when members vote on opposite sides of a Bill, or when a member is whipped against a dissenting natural vote on a coalition agreement. The fracture threshold adapts to fragmentation: 10 with up to four governing parties, plus 20 for each additional governing party (for example, 90 with eight parties or 70 with seven); the default Hekou remains 10. At the threshold the alliance breaks before the next term; its old members cannot immediately re-form with each other, but may realign with other parties.')}</p>
             <p class="alliance-common-note">${tr('共同纲领（按成员议席加权）：', 'Common platform (seat-weighted):')}</p>
             <div class="alliance-platform-table-wrap">
               <table class="alliance-platform-table">
@@ -13749,7 +13852,7 @@ html[lang="en"] .node.district .node-title {
     return `
       <section class="inspector-coalitions" aria-label="${tr('党派联盟情报', 'Party alliance intelligence')}">
         <div class="section-head"><h3>${tr('党派联盟', 'Party alliances')} <span class="count-pill">${coalitions.length}</span></h3></div>
-        <p class="panel-sub">${tr('按国家下院/唯一议院现有席位；成员两两平均立场距离 ≤ 1 的未查禁政党才能结盟。联盟会因内部投票冲突累积张力并瓦解、重组。点击任一联盟查看共同纲领、各党立场与张力。', 'Based on current seats in the national lower/only chamber. Only unbanned parties whose members are all pairwise within mean platform distance ≤ 1 can ally. Internal voting conflicts raise strain; at the threshold an alliance breaks and may realign. Open an alliance to see its common platform, member positions and strain.')}</p>
+        <p class="panel-sub">${tr('按国家下院/唯一议院现有席位：基础联盟由成员两两平均立场距离 ≤ 1 的未查禁政党组成。v0.23起，若可执政党≥5且没有任何紧凑联盟过半，就从最大的紧凑联盟出发，按与成员平均立场最近依次纳入未禁配的伙伴，直到过半（仍谈不成则保留少数政府）；已经过半的紧凑联盟不扩成“大帐篷”。联盟会因内部投票冲突累积张力并瓦解、重组。点击任一联盟查看共同纲领、各党立场与张力。', 'Based on current seats in the national lower/only chamber: baseline alliances require all unbanned members to be pairwise within mean platform distance ≤ 1. From v0.23, if at least five governing parties are seated and no compact alliance reaches a majority, the largest compact alliance is extended one partner at a time by closest mean platform distance until it crosses the majority threshold (if no partner agrees it remains a minority government); compact alliances that already have a majority are not expanded into a big tent. Internal voting conflicts raise strain; at the threshold an alliance breaks and may realign. Open an alliance to see its common platform, member positions and strain.')}</p>
         ${body}
       </section>`;
   }
@@ -13781,8 +13884,10 @@ html[lang="en"] .node.district .node-title {
       </ol>
       ${validationBoxHtml(v)}
       <div class="info-panel">
-        <strong>${tr('原型 v0.22.0 · 本版概览：', 'Prototype v0.22.0 · What this build includes:')}</strong>
+        <strong>${tr('原型 v0.24.0 · 本版概览：', 'Prototype v0.24.0 · What this build includes:')}</strong>
         ${tr('支持一院制与两院制的国家议会、地方议事机构与分级立法；可暂停和加速的时间流动、自定义每届时长、选区随机事件、逐法案民意回响；党派联盟与共同纲领、国家预算、民意信任、突发事件、利益交换与查禁政党。', 'A unicameral or bicameral National Parliament, local councils and multi-level legislation; pausable and accelerated time flow, a configurable term length, district random events and per-Bill public feedback; party alliances and common agendas, a national budget, public trust, political shocks, deal-making and party bans.')}
+        ${tr('v0.24.0 新议题不再隐身：从议题库添加或恢复议题时，现在自动加入全部现有普通议会及两院制机关的共同权责（两院制各院自身的空issues仍由机关统一管理），不再需要逐院手动勾选；删除仍会从全部机关移除。旧版v0.17–v0.23保存的蓝图若某些议题在全部机关权责中从未出现（孤儿议题），载入时按meta.issueRemitMigration一次性补入全部机关；只补“所有机关都没有”的，至少一个机关已有时保留刻意限权，且标记防止刻意移除后被重复补回。“联邦”蓝图迁移后13个议题/13个政府部门全部进入议程：第1届政府13个部门各提一宗（教育、医疗、社保、住房、劳动、数字、能源、移民、国防等全部复活），地方议会首轮也出现国防、移民、数字等新议题提案。十届重跑：10/10届多数且政府全部存续，不信任案仅第3、8届触发且都未通过；政府法案126宗提交、87宗最终生效。', 'v0.24.0 hidden new issues fixed: adding or restoring an issue from the library now automatically enrolls it in every existing ordinary council and bicameral-body remit (the per-chamber issues arrays of bicameral systems stay empty; the body owns the shared remit), with no manual chamber-by-chamber ticking. Removing an issue still clears all references. Blueprints saved by v0.17–v0.23 whose issues never appeared in any authority remit are healed once on load (meta.issueRemitMigration): only globally orphan issues are backfilled; a deliberate restriction in some but not all bodies is preserved, and the marker prevents re-adding an issue a player deliberately removed everywhere. With the migrated Federal blueprint all 13 issues and all 13 departments return to the agenda: in term 1 the government proposes one Bill from each department (education, health, welfare, housing, labour, digital, energy, immigration, defence and the rest are all active again), and local councils already propose defence, immigration and digital Bills in their first term. A ten-term replay now yields majority governments in 10/10 terms, all survive, no-confidence is triggered only in terms 3 and 8 and never passes, with 126 government Bills submitted and 87 finally enacted.')}
+        ${tr('v0.23.0 碎片化议会治理：当全国议院有至少5个可执政党、且没有任何紧凑联盟过半时，组阁从最大紧凑联盟出发，按平均立场距离依次纳入未被禁配的伙伴，直到过半；无法过半仍可是少数政府，已过半的紧凑联盟不会强行扩成大帐篷。开启党派联盟协商时，政府法案按入阁党团党鞭表决（全体入阁党投赞成）。联盟张力阈值随可执政党数调整：4党及以下仍10，每多1个可执政党+20（8党90）；原有默认河口四党序列与10阈值不变。用“联邦”蓝图实测十届：不信任案从10届全倒下变为仅第3、5届触发、只第5届通过（10→1），多数政府0→9届，联盟破裂20→2次，政府法案最终生效7/34→28/40；第5届旧联盟96/90碎裂后经历一届53席过渡少数政府，第6届起再组成稳定多数。', 'v0.23.0 fragmented-parliament governance: when the national chamber seats at least five governing parties and no compact alliance has a majority, cabinet formation extends the largest compact alliance by closest mean platform distance, adding non-blocked partners until it crosses the majority threshold. If still short, a minority government remains; compact majorities are not forced into a big tent. When coalition negotiation is enabled, government Bills are voted under a cabinet-wide coalition whip (all cabinet parties vote yes). The coalition strain threshold adapts to the number of governing parties: 10 with up to four, plus 20 per additional party (90 with eight); the default four-party Hekou sequence and threshold 10 are unchanged. A ten-term replay of the Federal blueprint turns 10 no-confidence defeats into only two motions (terms 3 and 5) and one successful vote (term 5), raises majority governments from 0 to 9 terms, cuts alliance fractures from 20 to 2, and lifts government Bills finally enacted from 7/34 to 28/40. After both old alliances fracture at 96/90 in term 5, one 53-seat caretaker minority term is followed by stable majorities from term 6.')}
         ${tr('v0.22.0 司法独立层：法官产生方式可选“司法委员会选任 · 专业中立”（默认）、“行政首脑任命”（7席倾向政府首脑的政党）或“议会按席位比例分任”（按全国下院/唯一议院席位用 D’Hondt）；法官任期可设0=终身或1–12届，满期全体改任。政治任命法官遇到其任命党派、政府或联盟盟友推动的越线法案时投“维持”，否则越线案投撤销；7名法官至少4票多数决定。判决记录逐席法官的任命来源与表决，并单列“护栏越线但被司法多数维持”的法案。', 'v0.22.0 judicial-independence layer: judges may be chosen by a neutral judicial council (default), appointed by the executive head (all seven seats lean toward the governing head party), or apportioned by parliament from national lower/only-chamber seats using D’Hondt apportionment. Tenure is life (0) or 1–12 terms, with all seven seats reappointed at term expiry. A politically appointed judge votes to uphold when a guardrail-breaching Bill is backed by their patron party, the government, or a coalition ally; otherwise they vote to strike. A majority of at least four of seven decides. Rulings record each seat’s patron and vote, and separately flag guardrail-breaching Bills upheld by a judicial majority.')}
         ${tr('v0.21.0 司法完整化：14项默认议题都有可编辑的建议护栏（原仅4项）；司法审查范围可选“仅全国法律”（默认，并修正原先把地方议会法律也送审的口径）或“全国+地方”，切换会重置推演。判决卡按全国/地方分级统计，逐宗显示审查机关、实际适用的护栏以及尚未设护栏的议题；地方议院（含两院制地方机关）在“全国+地方”下也受同一宪法护栏审查并可被撤销。', 'v0.21.0 judicial completeness: all 14 default issues now have editable suggested guardrails (previously four). The judicial review scope can be “National laws only” (default; this also corrects the earlier implementation that sent local-council Bills to the Court despite the documented national-only rule) or “National + local council laws”; changing scope resets the simulation. The rulings card reports national and local totals separately, lists the authority and the actually applied guardrail(s) for each ruling, and names issues without an active guardrail. Local legislatures (including local bicameral bodies) are reviewed under the same constitutional guardrails and may be struck down when the national-plus-local scope is selected.')}
         ${tr('v0.20.0 重标定制度结构成本：每多一个立法机构 +4（原6）、每多一个议院 +3（原4）、正式席位超过每百万人口 30 席起征（原25）；结构成本 ≥40 才标出“制度臃肿”（原30）。4.4 席/百万的四个立法机构/四个议院小型多级制度，结构成本从旧口径30降到21，不再被贴“制度臃肿”；其席位密度也低于30席的起征点。', 'v0.20.0 recalibrates the structural cost of institutions: +4 per extra legislative authority (was 6), +3 per extra chamber (was 4), and the formal-seat density threshold rises from 25 to 30 seats per million. The “Institutional bloat” badge now needs structural cost ≥40 (was 30). A small four-authority, four-chamber system at 4.4 seats per million falls from 30 to 21 under the old cost weights and is no longer labelled bloated; its seat density is also below the 30-seat threshold.')}
@@ -15428,6 +15533,7 @@ html[lang="en"] .node.district .node-title {
         <div class="coalition-head"><span class="eyebrow">${tr('党派联盟', 'PARTY ALLIANCES')}</span><span class="coalition-rule">${tr(`平均立场距离 ≤ ${sim.COALITION_DISTANCE_THRESHOLD}`, `mean platform distance ≤ ${sim.COALITION_DISTANCE_THRESHOLD}`)}</span></div>
         ${list.length ? `<div class="coalition-list">${blocks}</div>` : `<p class="coalition-empty">${tr('当前没有在任联盟，等待下一次重组。', 'No alliance currently in office; awaiting the next realignment.')}</p>`}
         ${eventHtml}
+        <p class="hint-text">${tr('碎片化议会（可执政党≥5且无紧凑多数）会优先组建多数联盟：从最大紧凑联盟出发，纳入平均立场最近的未禁配伙伴直到过半；仍不足则为少数政府。阈值随碎片化调整：4党及以下10，每多1个可执政党+20。', 'In a fragmented parliament (at least five governing parties and no compact majority), a majority alliance is sought by extending the largest compact group with the closest non-blocked partners until it crosses the threshold; if still short, a minority government remains. The strain threshold adapts: 10 with up to four governing parties, plus 20 per additional governing party.')}</p>
       </section>`;
   }
 
@@ -16645,6 +16751,7 @@ html[lang="en"] .node.district .node-title {
       p.pos = p.pos || {};
       p.pos[issue.id] = 0;
     }
+    const enrolledCount = sim.enrollIssuesInLegislatures(ui.state, issue.id);
     ui.templateId = null;
     afterSemanticChange();
     requestAnimationFrame(() => {
@@ -16653,17 +16760,19 @@ html[lang="en"] .node.district .node-title {
       if (last) last.scrollIntoView({ block: 'nearest' });
     });
     toast(ui.lang === 'en'
-      ? `Added “${tpl ? tpl.nameEn || tpl.name : issue.name}”. Every party starts at 0 on a new issue; edit party positions and include it in a council’s remit before Bills can appear there.`
-      : `已添加议题${tpl ? `“${tpl.name}”` : ''}。各党在新议题上的初始立场都是 0（与现状相同）；把它们调成不同立场并勾入议会权责，才可能产生提案。`, 'success');
+      ? `Added “${tpl ? tpl.nameEn || tpl.name : issue.name}”. Every party starts at 0; the issue was added to ${enrolledCount} existing legislature/body remit${enrolledCount === 1 ? '' : 's'} automatically. Edit party positions to create proposals.`
+      : `已添加议题${tpl ? `“${tpl.name}”` : ''}。各党初始立场为 0；已自动加入 ${enrolledCount} 个现有议会/两院制机关的权责清单。把各党立场调出差异后会进入提案与部门议程。`, 'success');
     return true;
   }
 
   function addAllLibraryIssues() {
     let added = 0;
+    const addedIds = [];
     for (const tpl of presets.ISSUE_LIBRARY) {
       if (ui.state.issues.length >= MAX_ISSUES) break;
       if (ui.state.issues.some((x) => x.id === tpl.id || x.name === tpl.name)) continue;
       ui.state.issues.push({ id: tpl.id, name: tpl.name, low: tpl.low, high: tpl.high });
+      addedIds.push(tpl.id);
       for (const p of ui.state.parties) {
         p.pos = p.pos || {};
         p.pos[tpl.id] = 0;
@@ -16674,6 +16783,7 @@ html[lang="en"] .node.district .node-title {
       toast(ui.lang === 'en' ? 'Every recommended issue is already present, or the issue limit has been reached.' : '推荐议题都已经添加过，或已经达到议题上限。', 'info');
       return;
     }
+    sim.enrollIssuesInLegislatures(ui.state, addedIds);
     ui.templateId = null;
     afterSemanticChange();
     requestAnimationFrame(() => {
@@ -16682,8 +16792,8 @@ html[lang="en"] .node.district .node-title {
       if (last) last.scrollIntoView({ block: 'nearest' });
     });
     toast(ui.lang === 'en'
-      ? `Added ${added} recommended issues. Each starts with all parties at 0: edit positions and council remits to make them active.`
-      : `已从议题库添加 ${added} 项推荐议题。各党初始立场都是 0；给不同政党调出差异，并在议会勾选这些议题的权责，它们才会进入立法。`, 'success');
+      ? `Added ${added} recommended issues. Each starts with all parties at 0 and was added to existing legislature/body remits automatically; edit party positions to make them active.`
+      : `已从议题库添加 ${added} 项推荐议题。各党初始立场为 0；这些议题已自动加入现有议会/两院制机关的权责清单。给不同政党调出立场差异后，它们会进入立法与部门议程。`, 'success');
   }
 
   function removeIssue(issueId) {
