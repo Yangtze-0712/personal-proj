@@ -6568,6 +6568,24 @@ html[lang="en"] .node.district .node-title {
 .judiciary-political-note { margin:4px 0 0; padding:4px 6px; border-left:3px solid #c39752; background:#fff4df; color:#7a5622; font-size:9px; line-height:1.55; }
 .judiciary-political-count { margin:4px 0 5px; padding:4px 6px; border-radius:6px; background:#fff1d8; color:#7c5620; font-size:9px; }
 
+/* v0.25.0 参政党机制状态与效率归因 */
+.participant-status-card { margin:9px 0; padding:10px 12px; border:1px solid #d8d2c3; border-left:4px solid #9c8a6d; border-radius:9px; background:#fbfaf5; }
+.participant-status-card[data-dual-status="active"] { border-left-color:#3a9277; background:#f5fbf8; }
+.participant-status-head h3 { margin:1px 0 4px; font-size:16px; color:#3f3b32; line-height:1.35; }
+.participant-status-detail { margin:4px 0 6px; color:#5b5549; font-size:10px; line-height:1.65; }
+.participant-role-list { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin:4px 0; }
+.participant-role-tag { padding:2px 7px; border-radius:999px; font-weight:700; font-size:9px; white-space:nowrap; }
+.participant-role-tag.is-governing { background:#e8f1fb; color:#345d84; }
+.participant-role-tag.is-participant { background:#e4f5ed; color:#236c57; }
+.track-party { padding:1px 6px; border-radius:999px; border:1px solid #d7e3ed; background:#fff; color:#42607a; font-size:9px; }
+.track-party.is-participant { border-color:#b9decf; color:#236c57; }
+.track-party-none { font-size:9px; color:#8a7d6a; }
+.participant-rules-details { margin-top:6px; border-top:1px dashed #d8d2c3; padding-top:5px; font-size:9.2px; color:#5d5649; line-height:1.65; }
+.participant-rules-details summary { cursor:pointer; font-weight:700; color:#62523c; }
+.participant-rules-details ul { margin:5px 0 0; padding-left:17px; }
+.participant-rules-details li { margin:2px 0; }
+.efficiency-participant-note { margin:5px 0; padding:5px 7px; border-radius:6px; background:#f5f1e8; color:#675a46; font-size:9.3px; line-height:1.6; }
+
 </style>
 </head>
 <body>
@@ -6662,7 +6680,7 @@ html[lang="en"] .node.district .node-title {
           <p>同一议题可以由多级议会同时持有，法律只在本辖区生效。两院制机关的两院名称都可自由修改。</p>
         </div>
         <button type="button" class="text-link" data-action="open-help">规则速查 <span aria-hidden="true">→</span></button>
-        <p class="palette-footnote">原型 v0.24.0 · 人物、政党与地名均为虚构</p>
+        <p class="palette-footnote">原型 v0.26.0 · 人物、政党与地名均为虚构</p>
       </aside>
 
       <section class="stage" aria-label="制度画布">
@@ -8292,6 +8310,25 @@ html[lang="en"] .node.district .node-title {
       && (state.parties || []).some((p) => p.banned !== true && isParticipantParty(p));
   }
 
+  /** v0.25：供UI/测试判断参政党轨是否生效，以及未生效是哪个原因。 */
+  function dualTrackStatus(state) {
+    const enabled = state?.meta?.dualTrackSeatsEnabled === true;
+    const parties = state?.parties || [];
+    const marked = parties.filter((p) => p.participantOnly === true);
+    const activeParticipants = marked.filter((p) => p.banned !== true);
+    const active = enabled && activeParticipants.length > 0;
+    const reason = !enabled ? 'off'
+      : active ? 'active'
+        : marked.length > 0 ? 'all_participants_banned' : 'no_participant';
+    return {
+      enabled, active, reason,
+      participantPartyIds: active ? activeParticipants.map((p) => p.id) : [],
+      markedParticipantIds: marked.map((p) => p.id),
+      bannedParticipantIds: marked.filter((p) => p.banned === true).map((p) => p.id),
+      governingPartyIds: parties.filter((p) => p.banned !== true && (!active || !isParticipantParty(p))).map((p) => p.id)
+    };
+  }
+
   /** 参政党在双轨议席未开启时不生效；开启后才被排除出执政资格。 */
   function partyCanGovern(state, party) {
     return !!party && party.banned !== true
@@ -9197,8 +9234,10 @@ html[lang="en"] .node.district .node-title {
 
     // v0.10.2：单一政党已实现自己的全部纲领时，仍可提出一宗“民意回应法案”：
     // 如果加权民意与现状仍有两个方向，它把议题朝民意所在方向拨一格。
-    if (!proposals.length && seated.length === 1) {
-      const fallback = publicResponseProposal(st, seated[0], council.issues || [], scope, ranks, council.id);
+    if (!proposals.length && governingProposers.length === 1) {
+      // v0.26：双轨时议院里还有参政议政席位（seated.length>1），但可提法定法案的
+      // 执政党可能只有1个；唯一执政党仍应有民意回应法案的兜底，不能因参政党在座而失效。
+      const fallback = publicResponseProposal(st, governingProposers[0], council.issues || [], scope, ranks, council.id);
       if (fallback) proposals.push(fallback);
     }
 
@@ -9432,8 +9471,8 @@ html[lang="en"] .node.district .node-title {
         }
       }
     }
-    if (!proposals.length && seated.length === 1) {
-      const fallback = publicResponseProposal(st, seated[0], issueIds || [], scope, ranks, authorityId);
+    if (!proposals.length && governingProposers.length === 1) {
+      const fallback = publicResponseProposal(st, governingProposers[0], issueIds || [], scope, ranks, authorityId);
       if (fallback) proposals.push(fallback);
     }
     // 合并同议题同方向的提案（由排序更靠前的党团署名），联盟背书并入同一张卡。
@@ -11460,6 +11499,7 @@ html[lang="en"] .node.district .node-title {
     presidentialAppointmentOrder,
     maxCompactCoalitionSize,
     dualTrackActive,
+    dualTrackStatus,
     participantSeatsFor,
     partyCanGovern,
     chamberSeatTotal,
@@ -13884,8 +13924,10 @@ html[lang="en"] .node.district .node-title {
       </ol>
       ${validationBoxHtml(v)}
       <div class="info-panel">
-        <strong>${tr('原型 v0.24.0 · 本版概览：', 'Prototype v0.24.0 · What this build includes:')}</strong>
+        <strong>${tr('原型 v0.26.0 · 本版概览：', 'Prototype v0.26.0 · What this build includes:')}</strong>
         ${tr('支持一院制与两院制的国家议会、地方议事机构与分级立法；可暂停和加速的时间流动、自定义每届时长、选区随机事件、逐法案民意回响；党派联盟与共同纲领、国家预算、民意信任、突发事件、利益交换与查禁政党。', 'A unicameral or bicameral National Parliament, local councils and multi-level legislation; pausable and accelerated time flow, a configurable term length, district random events and per-Bill public feedback; party alliances and common agendas, a national budget, public trust, political shocks, deal-making and party bans.')}
+        ${tr('v0.26.0 参政党下的民意回应兜底修复：v0.10.2起“单一政党已实现全部纲领后仍按民意回应提案”的兜底原先用seated.length===1判断。模拟中国蓝图只有中国共产党可执政、但第1届七院有席党数为6/6/6/6/4/4/7（中共+若干有席参政党），议院seated>1，于是第3届起政府/党团普通法案耗尽后兜底不触发，正式法案连续0，30届有21届效率显示“—”，其余也只在19.3–58间跳。v0.26把普通一院制与两院制的兜底条件都改为唯一“可执政提法案党” governingProposers.length===1（并使用该党），参政党在座不再让兜底失效。同一蓝图30届：全部30届有正式提案与可计算效率（不再是21个—），26届达结构上限58、最低43.5、平均56.9（旧非零46.8）；正式提案236/成法231（旧43/35）；民意回应法案109宗；参政建议案并入正式法案从0→70、联合18→27、待回应162→87，总建议仍每院每届一条（7×30=210）；政府30届31/44多数存续、零不信任触发、预算全部通过。结构成本仍42%（7机构7议院），所以即使100%通过，常见效率也只能到58——这是结构上限，不是参政党拖累；若要超过60需减少机构/议院层级。', 'v0.26.0 fixed the public-response fallback under participant parties: since v0.10.2 the “single party has enacted its whole platform but still proposes a public-response Bill” fallback used seated.length===1. The China-simulation blueprint has only the CCP eligible to govern but eight participant parties with seats, so seated=9: after government/party agenda dried up in term 3 the fallback never fired, formal Bills were zero for long stretches, 21 of 30 terms had efficiency “—”, and the rest jumped between 19.3 and 58. v0.26 changes both the ordinary-unicameral and bicameral fallback conditions to governingProposers.length===1 (and uses that sole governing party); participant seats no longer disable it. Same blueprint over 30 terms: all 30 terms have formal proposals and a computable score (no more 21 blanks), 26 terms hit the structural ceiling 58, minimum 43.5, average 56.9 (old non-null average 46.8); 236 formal proposals and 231 enacted Bills (old 43/35); 109 public-response Bills; advisory proposals merged into formal Bills increase from 0 to 70, joint from 18 to 27, pending-from 162 to 87, while total advisories remain one per chamber per term (7×30=210). Government remains 31/44 majority in all 30 terms with zero no-confidence triggers and all budgets passed. Structural cost stays 42% (7 authorities, 7 chambers), so even at 100% passage the usual efficiency ceiling is 58: that is a structural cap, not a participant drag; to exceed 60, reduce institutions/chamber layers.')}
+        ${tr('v0.25.0 参政党状态透明化：观察台现在始终显示“参政党机制”状态卡，明确区分 未开启（单轨）/已开启但无参政党/已开启但参政党全部被查禁/已生效；逐党列出普通执政党与参政党，并以规则速查说明：双轨需开关+至少1个未查禁参政党；原设席位是执政议席只由普通党竞争，追加参政席只由参政党竞争；参政党不能入阁/入盟/任元首、不提普通党团法案，每院每届一宗参政议政建议案；建议案与追加席不进正式法案通过率/结构成本；但参政党对正式法案仍可投反对票，其席位仍计入全院表决与不信任门槛，所以可以否决政府或倒阁但不能执政。议会效率卡新增“参政党是否生效”的说明与按来源拆分（政府法案成法数/其他党团与议会正式提案成法数、参政建议案另账）；未生效时明确说明所有正式法案都计入通过率，不能把低效率归因参政党。用户联邦蓝图：dualTrackSeatsEnabled=false、8党participantOnly全false→0参政党、全按普通执政党；第1届效率40.1=通过率58.1%×(1−31%结构成本)，25/43成法，与参政机制无关。本版不改参政党表决权、组阁/信任门槛、席位或结构成本规则，只做状态与归因透明化。', 'v0.25.0 participant-track transparency: the observer now always shows a Participant mechanism status card that distinguishes Off (single-track), Enabled with no participant party, Enabled but all marked participants banned, and Active. It lists every ordinary governing party and participant party and provides a rules quick-reference: dual-track requires the switch plus at least one unbanned participant party; original seats are governing seats contested only by ordinary governing parties, while added participant seats are contested only by participant parties; participant parties cannot enter the cabinet, join an alliance or become head of state, do not introduce ordinary party Bills, and produce one collective advisory proposal per chamber per term; advisory proposals and added seats do not enter the formal Bill pass rate or structural cost; however participant parties may still vote no on formal Bills, and their seats count toward full-house voting and no-confidence thresholds, so they can defeat a government or budget but cannot govern. The Legislative Efficiency card now states whether the participant mechanism is active and breaks outcomes down by origin (government Bills enacted / other party and council formal Bills enacted; advisory proposals accounted separately). When inactive it explicitly says every formal Bill counts, so low efficiency cannot be attributed to the participant mechanism. In the user’s Federal blueprint dualTrackSeatsEnabled=false and all eight participantOnly flags are false: there are zero participant parties and all eight parties are ordinary governing parties. Term 1 efficiency 40.1 = passage 58.1% × (1 − 31% structural cost), with 25/43 Bills enacted; the participant mechanism played no part. This version does not change participant voting rights, government/confidence thresholds, seat totals or structural cost: it only makes status and attribution explicit.')}
         ${tr('v0.24.0 新议题不再隐身：从议题库添加或恢复议题时，现在自动加入全部现有普通议会及两院制机关的共同权责（两院制各院自身的空issues仍由机关统一管理），不再需要逐院手动勾选；删除仍会从全部机关移除。旧版v0.17–v0.23保存的蓝图若某些议题在全部机关权责中从未出现（孤儿议题），载入时按meta.issueRemitMigration一次性补入全部机关；只补“所有机关都没有”的，至少一个机关已有时保留刻意限权，且标记防止刻意移除后被重复补回。“联邦”蓝图迁移后13个议题/13个政府部门全部进入议程：第1届政府13个部门各提一宗（教育、医疗、社保、住房、劳动、数字、能源、移民、国防等全部复活），地方议会首轮也出现国防、移民、数字等新议题提案。十届重跑：10/10届多数且政府全部存续，不信任案仅第3、8届触发且都未通过；政府法案126宗提交、87宗最终生效。', 'v0.24.0 hidden new issues fixed: adding or restoring an issue from the library now automatically enrolls it in every existing ordinary council and bicameral-body remit (the per-chamber issues arrays of bicameral systems stay empty; the body owns the shared remit), with no manual chamber-by-chamber ticking. Removing an issue still clears all references. Blueprints saved by v0.17–v0.23 whose issues never appeared in any authority remit are healed once on load (meta.issueRemitMigration): only globally orphan issues are backfilled; a deliberate restriction in some but not all bodies is preserved, and the marker prevents re-adding an issue a player deliberately removed everywhere. With the migrated Federal blueprint all 13 issues and all 13 departments return to the agenda: in term 1 the government proposes one Bill from each department (education, health, welfare, housing, labour, digital, energy, immigration, defence and the rest are all active again), and local councils already propose defence, immigration and digital Bills in their first term. A ten-term replay now yields majority governments in 10/10 terms, all survive, no-confidence is triggered only in terms 3 and 8 and never passes, with 126 government Bills submitted and 87 finally enacted.')}
         ${tr('v0.23.0 碎片化议会治理：当全国议院有至少5个可执政党、且没有任何紧凑联盟过半时，组阁从最大紧凑联盟出发，按平均立场距离依次纳入未被禁配的伙伴，直到过半；无法过半仍可是少数政府，已过半的紧凑联盟不会强行扩成大帐篷。开启党派联盟协商时，政府法案按入阁党团党鞭表决（全体入阁党投赞成）。联盟张力阈值随可执政党数调整：4党及以下仍10，每多1个可执政党+20（8党90）；原有默认河口四党序列与10阈值不变。用“联邦”蓝图实测十届：不信任案从10届全倒下变为仅第3、5届触发、只第5届通过（10→1），多数政府0→9届，联盟破裂20→2次，政府法案最终生效7/34→28/40；第5届旧联盟96/90碎裂后经历一届53席过渡少数政府，第6届起再组成稳定多数。', 'v0.23.0 fragmented-parliament governance: when the national chamber seats at least five governing parties and no compact alliance has a majority, cabinet formation extends the largest compact alliance by closest mean platform distance, adding non-blocked partners until it crosses the majority threshold. If still short, a minority government remains; compact majorities are not forced into a big tent. When coalition negotiation is enabled, government Bills are voted under a cabinet-wide coalition whip (all cabinet parties vote yes). The coalition strain threshold adapts to the number of governing parties: 10 with up to four, plus 20 per additional party (90 with eight); the default four-party Hekou sequence and threshold 10 are unchanged. A ten-term replay of the Federal blueprint turns 10 no-confidence defeats into only two motions (terms 3 and 5) and one successful vote (term 5), raises majority governments from 0 to 9 terms, cuts alliance fractures from 20 to 2, and lifts government Bills finally enacted from 7/34 to 28/40. After both old alliances fracture at 96/90 in term 5, one 53-seat caretaker minority term is followed by stable majorities from term 6.')}
         ${tr('v0.22.0 司法独立层：法官产生方式可选“司法委员会选任 · 专业中立”（默认）、“行政首脑任命”（7席倾向政府首脑的政党）或“议会按席位比例分任”（按全国下院/唯一议院席位用 D’Hondt）；法官任期可设0=终身或1–12届，满期全体改任。政治任命法官遇到其任命党派、政府或联盟盟友推动的越线法案时投“维持”，否则越线案投撤销；7名法官至少4票多数决定。判决记录逐席法官的任命来源与表决，并单列“护栏越线但被司法多数维持”的法案。', 'v0.22.0 judicial-independence layer: judges may be chosen by a neutral judicial council (default), appointed by the executive head (all seven seats lean toward the governing head party), or apportioned by parliament from national lower/only-chamber seats using D’Hondt apportionment. Tenure is life (0) or 1–12 terms, with all seven seats reappointed at term expiry. A politically appointed judge votes to uphold when a guardrail-breaching Bill is backed by their patron party, the government, or a coalition ally; otherwise they vote to strike. A majority of at least four of seven decides. Rulings record each seat’s patron and vote, and separately flag guardrail-breaching Bills upheld by a judicial majority.')}
@@ -14621,6 +14663,7 @@ html[lang="en"] .node.district .node-title {
     const tr = (zh, enText) => (en ? enText : zh);
     const dualTrackEnabled = ui.state.meta.dualTrackSeatsEnabled === true;
     const dualTrackLive = sim.dualTrackActive(ui.state);
+    const dualStatus = sim.dualTrackStatus(ui.state);
     const participantParties = ui.state.parties.filter((p) => p.banned !== true && p.participantOnly === true);
     const participantPct = Number(ui.state.meta.participantSeatPct) || 30;
     const previewChamber = sim.nationalParliamentOf(ui.state)?.primaryChamber || null;
@@ -14629,10 +14672,10 @@ html[lang="en"] .node.district .node-title {
     const previewName = previewChamber ? (en ? localizeText(previewChamber.name) : previewChamber.name) : '';
     const libraryRemaining = presets.ISSUE_LIBRARY.filter((t) => !ui.state.issues.some((i) => i.id === t.id || i.name === (en ? (t.nameEn || t.name) : t.name))).length;
     const dualTrackHint = !dualTrackEnabled
-      ? tr('未开启：所有政党仍按普通单轨议席竞选。', 'Off: all parties still compete for the same single-track seats.')
+      ? tr(`未开启：本局 ${dualStatus.governingPartyIds.length} 个未查禁政党全部是普通执政党（可入阁、可提普通党团法案），参政党为 0；没有参政议政建议案，所有正式法案都计入议会效率。`, `Off: all ${dualStatus.governingPartyIds.length} unbanned parties are ordinary governing parties (eligible for cabinet and ordinary party Bills); there are 0 participant parties, no advisory proposals, and every formal Bill counts in legislative efficiency.`)
       : !dualTrackLive
-        ? tr('已开启，但尚未成立参政党：暂按单轨运行。请在下方政党卡片勾选“参政党”。', 'Enabled, but no participant party exists yet: elections remain single-track. Tick “Participant party” on a party card below.')
-        : tr(`已生效：${participantParties.length} 个参政党。以${previewName || '当前议院'}为例：原设 ${previewBaseSeats} 席为执政议席，按 ${participantPct}% 追加 ${previewParticipantSeats} 席参政议政席位，全院 ${previewBaseSeats + previewParticipantSeats} 席。参政党不提普通党团法案：每院每届集中提出一宗参政议政建议案，由政府回应（采纳/并入/拒绝）；只有获跨轨联合署名后或转入正式法案才进入普通表决。建议案不计入法案通过率；追加的参政议政席位也不计入结构成本。`, `Active: ${participantParties.length} participant ${participantParties.length === 1 ? 'party' : 'parties'}. For ${previewName || 'the primary chamber'}: the original ${previewBaseSeats} seats are governing seats, and ${previewParticipantSeats} participant seats are added at ${participantPct}%, for ${previewBaseSeats + previewParticipantSeats} seats in total. Participant parties no longer introduce ordinary party Bills: each chamber produces one collective advisory proposal per term, and the government responds by adopting, merging or refusing it. It enters the ordinary vote only if cross-track sponsors sign on or it is taken into a formal Bill. Advisory proposals are excluded from the Bill pass rate, and added participant seats are excluded from structural cost.`);
+        ? tr('已开启，但尚未生效：尚未成立参政党，没有未查禁政党被标记为参政党，所以仍按单轨运行；全部政党仍是普通执政党。请在下方任一政党卡片勾选“参政党”。', 'Enabled, but not active: no participant party exists yet — no unbanned party is marked, so elections remain single-track and every party is still an ordinary governing party. Tick “Participant party” on a party card below.')
+        : tr(`已生效：${participantParties.length} 个参政党，${dualStatus.governingPartyIds.length} 个普通执政党。以${previewName || '当前议院'}为例：原设 ${previewBaseSeats} 席为执政议席，按 ${participantPct}% 追加 ${previewParticipantSeats} 席参政议政席位，全院 ${previewBaseSeats + previewParticipantSeats} 席。参政党不能入阁或入盟，也不提普通党团法案；每院每届集中提出一宗参政议政建议案（政府可采纳/并入/拒绝，获跨轨联合署名后转为正式法案）。建议案不计入法案通过率；追加席位不计入结构成本。注意：参政党仍可对正式法案投反对票、其席位仍计入全院表决与不信任门槛，因此它们可以否决政府法案或预算，但不能执政。`, `Active: ${participantParties.length} participant ${participantParties.length === 1 ? 'party' : 'parties'} and ${dualStatus.governingPartyIds.length} ordinary governing parties. For ${previewName || 'the primary chamber'}: the original ${previewBaseSeats} seats are governing seats, and ${previewParticipantSeats} participant seats are added at ${participantPct}%, for ${previewBaseSeats + previewParticipantSeats} seats in total. Participant parties cannot join the cabinet or an alliance and do not introduce ordinary party Bills; each chamber produces one collective advisory proposal per term, which the government may adopt, merge or refuse, or turn into a formal Bill through cross-track joint sponsorship. Advisory proposals are excluded from the Bill pass rate, and added participant seats are excluded from structural cost. Important: participant parties may still vote no on formal Bills, and their seats count toward full-house voting and no-confidence thresholds, so they can defeat a government Bill or budget but cannot govern.`);
     const effectRule = sim.EFFECT_RULES[ui.state.meta.effectRule] ? ui.state.meta.effectRule : 'later';
     const issueCtrls = ui.state.issues.map((issue, idx) => `
       <div class="issue-editor">
@@ -14660,7 +14703,7 @@ html[lang="en"] .node.district .node-title {
         </div>
         <label class="party-participant-toggle${!dualTrackEnabled || p.banned === true ? ' is-disabled' : ''}" title="${en ? 'Requires dual-track seats to be enabled; banned parties cannot be participant parties.' : '需要先开启双轨议席；已查禁政党不能设为参政党。'}">
           <input type="checkbox" id="f-party-participant-${esc(p.id)}" data-scope="party" data-field="participantOnly" data-id="${esc(p.id)}"${p.participantOnly === true ? ' checked' : ''}${!dualTrackEnabled || p.banned === true ? ' disabled' : ''}>
-          <span><strong>${en ? 'Participant party' : '参政党'}</strong><small>${en ? 'Can run and vote in Parliament, but cannot govern.' : '可参选、得票、进入议会，但不能执政。'}</small></span>
+          <span><strong>${en ? 'Participant party' : '参政党'}</strong><small>${en ? 'Runs on the participant track; votes on formal Bills; cannot enter cabinet or alliance; one advisory per chamber per term.' : '只在参政轨参选；可投正式法案；不能入阁/入盟；每院每届一宗建议案。'}</small></span>
         </label>
         <div class="pos-table">
           ${ui.state.issues.map((issue) => {
@@ -15353,6 +15396,59 @@ html[lang="en"] .node.district .node-title {
       </section>`;
   }
 
+  /** v0.25：无论参政党机制是否启用，都向玩家说明参政党数量、轨道门槛与对效率/信任的影响。 */
+  function dualTrackStatusHtml(report) {
+    const en = ui.lang === 'en';
+    const tr = (zh, enText) => (en ? enText : zh);
+    const status = sim.dualTrackStatus(ui.state);
+    const partyName = (id) => {
+      const p = partyById(id);
+      return esc(p ? (en ? localizeText(p.name) : p.name) : id);
+    };
+    const listNames = (ids) => ids.length ? ids.map(partyName).join(en ? ', ' : '、') : tr('无', 'none');
+    const governingCount = status.governingPartyIds.length;
+    const participantCount = status.participantPartyIds.length;
+    let title;
+    let detail;
+    if (status.reason === 'active') {
+      title = tr(`已生效 · ${participantCount} 个参政党`, `Active · ${participantCount} participant ${participantCount === 1 ? 'party' : 'parties'}`);
+      const np = sim.nationalParliamentOf(ui.state);
+      const primary = np ? np.primaryChamber : null;
+      const election = primary ? (report.elections?.[primary.id] || ui.state.runtime?.elections?.[primary.id]) : null;
+      const dual = election?.dualTrack?.active ? election.dualTrack : null;
+      const seatLine = dual
+        ? tr(`以${en ? localizeText(primary.name) : primary.name}为例：原设 ${dual.governingSeats} 席为执政议席 + 按比例追加 ${dual.participantSeats} 席参政议政席位 = 全院 ${dual.governingSeats + dual.participantSeats} 席。`, `For ${en ? localizeText(primary.name) : primary.name}: ${dual.governingSeats} original seats are governing seats plus ${dual.participantSeats} added participant seats = ${dual.governingSeats + dual.participantSeats} seats in the full house.`)
+        : '';
+      detail = tr(`普通执政党竞争执政议席；参政党只取得额外参政议政席位、不能入阁或加入联盟。${seatLine}`, `Ordinary governing parties compete for the governing seats; participant parties only win the added participant seats and cannot join the cabinet or an alliance. ${seatLine}`);
+    } else if (status.reason === 'off') {
+      title = tr('未启用 · 当前为单轨', 'Off · currently single-track');
+      detail = tr(`双轨议席开关关闭。本局 ${governingCount} 个未查禁政党全部是普通执政党，均可入阁、可提普通党团法案；参政党为 0。所有正式法案都计入议会效率，没有参政议政建议案被单独排除。`, `The dual-track seat switch is off. All ${governingCount} unbanned parties are ordinary governing parties: they can enter the cabinet and introduce ordinary party Bills. There are 0 participant parties. All formal Bills count in legislative efficiency, and no advisory proposals are being set aside.`);
+    } else if (status.reason === 'no_participant') {
+      title = tr('已开启，但尚未生效', 'Enabled, but not yet active');
+      detail = tr(`双轨议席开关已打开，但没有未查禁政党被勾选为“参政党”，所以本次选举仍按单轨运行：${governingCount} 个党仍全部按普通执政党参赛。请先在下方任一政党卡片勾选“参政党”。`, `The dual-track switch is on, but no unbanned party is ticked as a “participant party”, so elections remain single-track: all ${governingCount} parties still compete as ordinary governing parties. Tick “Participant party” on a party card below to activate it.`);
+    } else {
+      title = tr('已开启，但参政党全部被查禁', 'Enabled, but every marked participant party is banned');
+      detail = tr(`被标记为参政党的政党目前均被查禁，因此双轨暂不生效，选举仍按单轨运行。解封或取消查禁后再看。`, `All parties marked as participant parties are currently banned, so dual-track is inactive and elections remain single-track. Unban one or change the marks to activate it.`);
+    }
+    return `<section class="participant-status-card" data-dual-status="${esc(status.reason)}" aria-label="${tr('参政党机制状态', 'Participant-track status')}">
+      <div class="participant-status-head"><span class="eyebrow">${tr('参政党机制', 'PARTICIPANT TRACK')}</span><h3>${esc(title)}</h3></div>
+      <p class="participant-status-detail">${esc(detail)}</p>
+      <div class="participant-role-list"><span class="participant-role-tag is-governing">${tr('普通执政党', 'Ordinary governing')} <b>${governingCount}</b></span>${status.governingPartyIds.map((id) => `<span class="track-party is-governing">${partyName(id)}</span>`).join('')}</div>
+      <div class="participant-role-list"><span class="participant-role-tag is-participant">${tr('参政党', 'Participant parties')} <b>${participantCount}</b></span>${participantCount ? status.participantPartyIds.map((id) => `<span class="track-party is-participant">${partyName(id)}</span>`).join('') : `<span class="track-party-none">${tr('无（所有党均按普通执政党运行）', 'None — every party runs as an ordinary governing party')}</span>`}</div>
+      <details class="participant-rules-details">
+        <summary>${tr('参政党轨规则速查：他们能做什么、不能做什么？', 'Participant-track rules at a glance: what can they do?')}</summary>
+        <ul>
+          <li>${tr('生效条件：打开双轨议席开关，并至少有一个未被查禁的政党被勾选为“参政党”。关闭开关时标记保留但不生效。', 'Activation: turn on dual-track seats and tick at least one unbanned party as a “participant party”. Marks are kept but inert while the switch is off.')}</li>
+          <li>${tr('席位：原设席位是执政议席，只由普通执政党竞争；按比例追加的参政议政席位只由参政党竞争。参政党的席位不能用于组阁或入盟。', 'Seats: the original seats are governing seats contested only by ordinary governing parties; the added participant seats are contested only by participant parties. Participant seats cannot be used to form a cabinet or join an alliance.')}</li>
+          <li>${tr('提案：参政党不提普通党团法案；每个有参政席位的议院每届集中提出一宗参政议政建议案。建议案可被政府采纳、并入、拒绝，或获跨轨联合署名后成为正式联合法案。', 'Bills: participant parties do not introduce ordinary party Bills. Each chamber with participant seats produces one collective advisory proposal per term. It may be adopted, merged, refused, or become a formal joint Bill with cross-track sponsorship.')}</li>
+          <li>${tr('效率：参政议政建议案本身不进入正式法案通过率，追加参政议政席位不进入结构成本；只有采纳/并入/联合后形成的正式法案才进入通过率。', 'Efficiency: advisory proposals themselves do not enter the formal Bill pass rate, and added participant seats do not enter structural cost. Only a formal Bill produced by adoption, merger or joint sponsorship counts in the pass rate.')}</li>
+          <li>${tr('正式表决：参政党仍可对正式法案投赞成或反对，参政议政席位仍计入全院表决门槛。所以它们可以影响法案成败；若与反对党一起投反对，可能否决政府法案或预算。', 'Formal votes: participant parties may still vote yes or no on formal Bills, and their seats count toward full-house thresholds. They can therefore affect whether a Bill passes and, with opposition parties, may defeat a government Bill or budget.')}</li>
+          <li>${tr('不信任案：内阁执政党团是信任票，其他所有有席政党（含参政党）是不信任票；门槛是全院总席位过半。参政党能否决政府，但不能入阁。', 'No-confidence: cabinet parties vote confidence; every other seated party (including participant parties) votes no confidence; the threshold is a majority of all chamber seats. Participant parties can defeat a government but cannot join it.')}</li>
+        </ul>
+      </details>
+    </section>`;
+  }
+
   function participantCardHtml(report) {
     const agenda = report.participantAgenda || [];
     if (!agenda.length) return '';
@@ -15578,6 +15674,14 @@ html[lang="en"] .node.district .node-title {
     const en = ui.lang === 'en';
     const tr = (zh, enText) => (en ? enText : zh);
     const participantSeatsExcluded = Number(eff.participantSeatsExcluded) || 0;
+    const trackStatus = sim.dualTrackStatus(ui.state);
+    const govSource = (report.bills || []).filter((b) => b.governmentBill === true);
+    const otherSource = (report.bills || []).filter((b) => b.governmentBill !== true);
+    const participantNotes = trackStatus.active
+      ? ''
+      : `<p class="efficiency-participant-note">${esc(trackStatus.reason === 'off'
+        ? tr('本局没有启用参政党机制（双轨议席关闭）：所有未查禁政党都按普通执政党运行，所有正式法案都计入通过率，没有参政议政建议案参与或被排除。这里的低效率来自正式提案的成败与制度结构成本，不是参政党机制。', 'The participant-party mechanism is not active (dual-track seats are off): every unbanned party runs as an ordinary governing party, every formal Bill counts in the passage rate, and no advisory proposals are involved or excluded. Low efficiency here comes from formal Bill outcomes and structural cost, not from the participant mechanism.')
+        : tr('双轨议席虽已打开，但没有生效的参政党，所以仍按单轨；所有普通法案都计入通过率，也没有参政议政建议案分账。请把至少一个未查禁政党标记为参政党。', 'Dual-track seats are switched on, but no participant party is active, so this is still single-track: all ordinary Bills count in the passage rate and there is no advisory-track accounting. Mark at least one unbanned party as a participant party.'))}</p>`;
     const seatThresholdPerMillion = eff.seatThresholdPerMillion ?? 30;
     const bloatFlagPct = eff.bloatFlagPct ?? 40;
     const noAgenda = eff.score == null;
@@ -15631,6 +15735,7 @@ html[lang="en"] .node.district .node-title {
         <div class="efficiency-load"><span>${eff.authorities} 个立法机构</span><span>${eff.chambers} 个议院</span><span>${eff.totalSeats} 席</span>${participantSeatsExcluded ? `<span>${tr(`结构成本按 ${eff.structureSeats} 个正式席位`, `Structural cost on ${eff.structureSeats} formal seats`)}</span>` : ''}<span>${fmtNum(eff.seatsPerMillion, 1)} 席 / 百万人</span></div>
         <div class="efficiency-tags">${tags.join('')}</div>
         ${participantSeatsExcluded ? `<p class="efficiency-dual-note">${tr(`双轨核算：追加的 ${participantSeatsExcluded} 个参政议政席位不计入“臃肿”结构成本；参政议政建议案本身也不写入法案通过率，只有被采纳/联合后成为正式法案才计入。`, `Dual-track accounting: the ${participantSeatsExcluded} added participant seats are excluded from structural bloat; advisory proposals do not enter the Bill pass-rate denominator unless they become formal Bills through adoption or joint sponsorship.`)}</p>` : ''}
+        ${participantNotes}
         <p class="efficiency-diagnosis">${esc(diagnosis)}</p>
         <details class="efficiency-details" data-detail-key="efficiency-detail:${report.term}">
           <summary>这个分数怎么算？</summary>
@@ -15639,6 +15744,7 @@ html[lang="en"] .node.district .node-title {
             <p>${tr(`结构成本（百分点，最高 65）：每多 1 个立法机构 +4；每多 1 个议院 +3；正式席位超过每百万人口 ${seatThresholdPerMillion} 席的部分，每席 +0.5；结构成本 ≥${bloatFlagPct} 才标出“制度臃肿”。当前 ${eff.authorities} 个立法机构、${eff.chambers} 个议院、${eff.totalSeats} 席、${fmtNum(eff.populationMillion, 2)} 百万人口、每百万 ${fmtNum(eff.seatsPerMillion, 1)} 席。`, `Structural cost (percentage points, max 65): each extra legislative authority adds 4; each extra chamber adds 3; each formal seat above ${seatThresholdPerMillion} seats per million people adds 0.5; the “Institutional bloat” badge needs structural cost ≥${bloatFlagPct}. Current: ${eff.authorities} legislative authorities, ${eff.chambers} chambers, ${eff.totalSeats} seats, ${fmtNum(eff.populationMillion, 2)} million people, ${fmtNum(eff.seatsPerMillion, 1)} seats per million.`)}</p>
             ${participantSeatsExcluded ? `<p>${tr(`双轨核算：${eff.structureSeats} 个原设正式席位用于结构成本，${participantSeatsExcluded} 个参政议政席位不计入臃肿；参政议政建议案不是普通法案，不计入通过率。`, `Dual-track accounting: structural cost uses ${eff.structureSeats} original formal seats; ${participantSeatsExcluded} participant seats are excluded from bloat. Advisory proposals are not ordinary Bills and do not enter the pass-rate denominator.`)}</p>` : ''}
             <p>本届：${eff.proposed} 件提案，${eff.passed} 件成法，${eff.rejected} 件被否决；上院否决 ${eff.upperVetoes} 件，推翻尝试 ${eff.overrideAttempts} 次（失败 ${eff.overrideFailures} 次）。政党拉扯通过“通过率”进入分数；两院摩擦只作诊断标签，不重复扣分。</p>
+            <p>${tr(`按来源：政府法案 ${govSource.filter((b) => b.passed).length}/${govSource.length} 成法；其他党团/议会提案 ${otherSource.filter((b) => b.passed).length}/${otherSource.length} 成法。${trackStatus.active ? `参政党机制已生效：参政议政建议案 ${(report.participantAgenda || []).length} 宗另账，不在这 ${eff.proposed} 件正式提案内。` : `参政党机制未生效：参政议政建议案 0 宗；全部正式提案都是普通法案。`}`, `By origin: government Bills ${govSource.filter((b) => b.passed).length}/${govSource.length} enacted; other party/council Bills ${otherSource.filter((b) => b.passed).length}/${otherSource.length} enacted. ${trackStatus.active ? `The participant-track mechanism is active: ${(report.participantAgenda || []).length} advisory proposal(s) are accounted separately and are not among these ${eff.proposed} formal Bills.` : `The participant-track mechanism is not active: 0 advisory proposals; every formal Bill here is an ordinary Bill.`}`)}</p>
             <p>没有提案时效率分记作“—”，不把“没有议程”误判为效率 0。</p>
           </div>
         </details>
@@ -15753,6 +15859,7 @@ html[lang="en"] .node.district .node-title {
 
       ${budgetCardHtml(report)}
       ${governmentCardHtml(report)}
+      ${dualTrackStatusHtml(report)}
       ${participantCardHtml(report)}
       ${judiciaryCardHtml(report)}
       ${shockCardHtml(report)}
